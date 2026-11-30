@@ -419,7 +419,7 @@ VisualPDE allows you to interact directly with simulations via a brush by simply
 
 - #### Max FPS
 
-  Cap the number of frames per second at which VisualPDE timesteps and renders, or set to 0 (the default) for no cap. Without a cap, displays with high refresh rates (e.g. 120Hz) request frames more often and so run simulations faster than standard 60Hz displays; a cap of 60 makes the speed of a simulation consistent across them. Must be a non-negative numerical value.
+  Cap the number of frames per second at which VisualPDE timesteps and renders, or set to 0 (the default) for no cap. Without a cap, displays with high refresh rates (e.g. 120Hz) request frames more often and so run simulations faster than standard 60Hz displays; a cap of 60 makes the speed of a simulation consistent across them. A cap below the refresh rate of your display slows the simulation down in proportion. Must be a non-negative numerical value.
 
 - #### Timestep
 

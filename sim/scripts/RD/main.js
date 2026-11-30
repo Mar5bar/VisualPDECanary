@@ -4092,21 +4092,32 @@ async function VisualPDE(url) {
     return Math.max(last + interval, timestamp - interval / 2);
   }
 
+  /**
+   * The frame rate that optimiseFPS() aims for: 30 FPS, or the Max FPS cap if that is lower,
+   * since a capped simulation can never exceed its cap and isn't slow for running at it.
+   * @param {number} maxFrameRate - The Max FPS cap (0 for no cap).
+   * @returns {number}
+   */
+  function optimisationTargetFPS(maxFrameRate) {
+    return maxFrameRate > 0 ? Math.min(30, maxFrameRate) : 30;
+  }
+
   function optimiseFPS() {
     // Return immediately if we're already waiting for the FPS to stabilise.
     if (stabilisingFPSTimer) return;
     // If we're already at 1 TPF, stop optimising.
     if (options.numTimestepsPerFrame == 1) return doneOptimising();
     const fps = stats.getFPS();
-    // If we're already at 30 FPS, stop optimising.
-    if (fps > 29) return doneOptimising();
+    const target = optimisationTargetFPS(options.maxFrameRate);
+    // If we're already at the target FPS, stop optimising.
+    if (fps > target - 1) return doneOptimising();
 
-    // If stats has returned a new FPS, update the number of timesteps per frame to target 30 FPS.
+    // If stats has returned a new FPS, update the number of timesteps per frame to hit the target.
     if (lastFPS != Math.floor(fps)) {
       lastFPS = Math.floor(fps);
       options.numTimestepsPerFrame = Math.max(
         1,
-        Math.floor((options.numTimestepsPerFrame * fps) / 30),
+        Math.floor((options.numTimestepsPerFrame * fps) / target),
       );
       controllers["numTimestepsPerFrame"].updateDisplay();
       stabilisingFPSTimer = setTimeout(

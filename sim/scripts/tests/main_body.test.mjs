@@ -874,3 +874,10 @@ test("nextFrameTimestamp: tolerates jitter at the cap and doesn't burst after a 
   }
   assert.ok(ran <= 8, `ran ${ran} frames in 100ms after a stall`);
 });
+
+test("optimisationTargetFPS: 30fps, unless Max FPS caps the rate below that", () => {
+  assert.equal(m.optimisationTargetFPS(0), 30);
+  assert.equal(m.optimisationTargetFPS(60), 30);
+  // A cap of 20 must not be mistaken for a device too slow for 30fps.
+  assert.equal(m.optimisationTargetFPS(20), 20);
+});

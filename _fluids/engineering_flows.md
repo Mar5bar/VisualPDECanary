@@ -84,10 +84,10 @@ A few other choices are worth knowing about:
 
 We checked the method against two classical flows, which are included as simulations you can run yourself.
 
-* [**Flow in a straight channel**](/sim/?preset=FlowValidationPoiseuille). A uniform flow entering a channel should settle into a parabolic profile, with a maximum speed exactly 1.5 times its average speed ([Poiseuille flow](https://en.wikipedia.org/wiki/Hagen%E2%80%93Poiseuille_flow)). Our simulation gives a ratio of 1.53, an error of 2%. The pressure drop along the channel is within 8% of its exact value, and the fluid inside the walls moves at only around 1% of the flow speed.
-* [**Flow past a cylinder**](/sim/?preset=FlowValidationCylinder). At a Reynolds number of 100, the wake behind a cylinder sheds vortices at a frequency given by a Strouhal number of about 0.165 [(Williamson, 1996)](https://doi.org/10.1146/annurev.fl.28.010196.002401), increasing slightly when the flow is confined between walls. Our simulation gives 0.175, with the walls of the domain confining the flow by about 10%.
+* [**Flow in a straight channel**](/sim/?preset=FlowValidationPoiseuille). A uniform flow entering a channel should settle into a parabolic profile, with a maximum speed exactly 1.5 times its average speed ([Poiseuille flow](https://en.wikipedia.org/wiki/Hagen%E2%80%93Poiseuille_flow)). Our simulation gives a ratio of 1.53, an error of 2%, which falls to 0.5% on a grid three times finer. The pressure drop along the channel is within 6% of its exact value (2% on the finer grid), and the fluid inside the walls moves at less than 0.1% of the flow speed.
+* [**Flow past a cylinder**](/sim/?preset=FlowValidationCylinder). At a Reynolds number of 100, the wake behind a cylinder sheds vortices at a frequency given by a Strouhal number of about 0.165 [(Williamson, 1996)](https://doi.org/10.1146/annurev.fl.28.010196.002401). Our simulation gives 0.175. This is a little high because, to fit on the screen, the cylinder sits only four diameters downstream of the inflow, which holds the oncoming flow perfectly uniform. Moving the cylinder ten diameters from the inflow, in a larger domain and on a finer grid, gives 0.166.
 
-We also checked that the speed ratio and the shedding frequency change by less than 1% when the pressure-wave speed $c$ is reduced from 10 to 6, the value used in the device simulations (the pressure drop changes by around 3%).
+We also checked that the speed ratio, the pressure drop, and the shedding frequency all change by less than 1% when the pressure-wave speed $c$ is reduced from 10 to 6, the value used in the device simulations.
 
 That said, please take these simulations with a healthy pinch of salt. In particular:
 

@@ -82,6 +82,9 @@ test("flow presets: Highlight mask and Max FPS controls show the preset's values
   await ensureOpen(page, "Timestepping");
   const maxFPS = page.locator("li.cr", { hasText: "Max FPS" }).locator("input").first();
   assert.equal(await maxFPS.inputValue(), "60");
+  // Highlight mask is in Views > Edit view > Lighting options, which needn't be open to be read.
+  const mask = page.locator("li.cr", { hasText: "Highlight mask" }).locator("input").first();
+  assert.equal(Number(await mask.inputValue()), 1);
   await page.close();
 });
 
