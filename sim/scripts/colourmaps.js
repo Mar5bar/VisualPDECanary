@@ -127,6 +127,13 @@ export function getColours(sel) {
       colours.push([0.9822, 0.6322, 0.2395, 0.75]);
       colours.push([0.962, 0.976, 0.305, 1.0]);
       break;
+    case "periwinkle":
+      colours.push([0.0, 0.0, 0.0, 0.0]);
+      colours.push([0.07, 0.06, 0.28, 0.15]);
+      colours.push([0.2, 0.21, 0.6, 0.35]);
+      colours.push([0.42, 0.46, 0.88, 0.65]);
+      colours.push([0.8, 0.8, 0.98, 1.0]);
+      break;
     case "diverging":
       colours.push([0.13850039, 0.41331206, 0.74052025, 0.0]);
       colours.push([0.60934065, 0.68212194, 0.79422987, 0.25]);

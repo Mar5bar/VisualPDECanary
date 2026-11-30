@@ -829,3 +829,48 @@ test("autoCorrectDefinition: leaves a half-typed row and a non-definition alone"
   assert.equal(m.autoCorrectDefinition("a = "), "a = ");
   assert.equal(m.autoCorrectDefinition("not a definition"), "not a definition");
 });
+
+// --- nextFrameTimestamp (maxFrameRate cap in animate) -------------------------
+
+function framesRun(refreshHz, cap, seconds = 10) {
+  let last = -Infinity;
+  let ran = 0;
+  const dt = 1000 / refreshHz;
+  for (let i = 0; i < refreshHz * seconds; i++) {
+    const next = m.nextFrameTimestamp(i * dt, last, cap);
+    if (next !== null) {
+      last = next;
+      ran++;
+    }
+  }
+  return ran / seconds;
+}
+
+test("nextFrameTimestamp: a 60fps cap leaves a 60Hz display untouched", () => {
+  assert.equal(framesRun(60, 60), 60);
+});
+
+test("nextFrameTimestamp: a 60fps cap halves 120Hz and averages ~60 on 144Hz", () => {
+  // (+0.1: the very first frame of the 10s window always runs.)
+  assert.ok(Math.abs(framesRun(120, 60) - 60) <= 0.2);
+  const at144 = framesRun(144, 60);
+  assert.ok(Math.abs(at144 - 60) <= 1, `got ${at144} fps at 144Hz`);
+});
+
+test("nextFrameTimestamp: tolerates jitter at the cap and doesn't burst after a stall", () => {
+  // Frames arriving 0.5ms early still run.
+  assert.notEqual(m.nextFrameTimestamp(16.2, 0, 60), null);
+  // After a long stall, frames resume at the capped rate rather than bursting to catch up:
+  // over the next 100ms of a 120Hz display, at most one more than the 6 frames a steady 60fps
+  // would give.
+  let last = 0;
+  let ran = 0;
+  for (let i = 0; i <= 12; i++) {
+    const next = m.nextFrameTimestamp(5000 + (i * 1000) / 120, last, 60);
+    if (next !== null) {
+      last = next;
+      ran++;
+    }
+  }
+  assert.ok(ran <= 8, `ran ${ran} frames in 100ms after a stall`);
+});

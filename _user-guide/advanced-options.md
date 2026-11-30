@@ -254,6 +254,10 @@ Toggle lighting effects, which adds reflections and shadows to the solution. Thi
 
   Set the precision (also known as the specular exponent) of the specular reflections. Low values widely scatter light, whilst large values result in precise highlights.
 
+- #### Highlight mask
+
+  Scale the specular highlights by the brightness of the underlying colour, between 0 (no scaling, the default) and 1 (full scaling). With full scaling, regions drawn in black stay black rather than picking up reflections, which is useful for colour maps that fade to black, such as when showing a dye on a dark background.
+
 - #### Inclination
 
   Set the angle of inclination of the light source. Setting this to 0 places the light source directly overhead.
@@ -412,6 +416,10 @@ VisualPDE allows you to interact directly with simulations via a brush by simply
 - #### Steps/frame
 
   Set how many timesteps will be performed every time your browser requests a frame from VisualPDE. This setting effectively allows you to speed up/slow down the simulation without altering the timestep, though large values may cause some stuttering on some devices. Must be a numerical value.
+
+- #### Max FPS
+
+  Cap the number of frames per second at which VisualPDE timesteps and renders, or set to 0 (the default) for no cap. Without a cap, displays with high refresh rates (e.g. 120Hz) request frames more often and so run simulations faster than standard 60Hz displays; a cap of 60 makes the speed of a simulation consistent across them. Must be a non-negative numerical value.
 
 - #### Timestep
 

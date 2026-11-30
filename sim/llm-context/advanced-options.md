@@ -175,7 +175,7 @@ Customise everything about the colours used to display the solution.
 - #### Colour map
 
   Set the current colour map being used to convert **Expression** into a colour value. Use the dropdown to select from the available options. We have tried to cater for everyone in these options but, if you find that no colour map is available that allows you to easily distinguish between values, please let us know at [hello@visualpde.com](mailto:hello@visualpde.com) so that we can add a more appropriate map.
-  JSON key: `colourmap`, one of (`BlackGreenYellowRedWhite`, `blue`, `blue-magenta`, `chemicalBlue`, `chemicalGreen`, `chemicalYellow`, `cyclic`, `diverging`, `fireOnTerrain`, `foliage`, `greyscale`, `ice`, `lavaflow`, `midnight`, `pastels`, `pride`, `redGreen`, `retro`, `snowghost`, `splitscreenFires`, `spooky`, `squirrels`, `terrain`, `thermal`, `turbo`, `urbanFlooding`, `viridis`, `water`). Default: `viridis`.
+  JSON key: `colourmap`, one of (`BlackGreenYellowRedWhite`, `blue`, `blue-magenta`, `chemicalBlue`, `chemicalGreen`, `chemicalYellow`, `cyclic`, `diverging`, `fireOnTerrain`, `foliage`, `greyscale`, `ice`, `lavaflow`, `midnight`, `pastels`, `periwinkle`, `pride`, `redGreen`, `retro`, `snowghost`, `splitscreenFires`, `spooky`, `squirrels`, `terrain`, `thermal`, `turbo`, `urbanFlooding`, `viridis`, `water`). Default: `turbo`.
 
 - #### Min/Max value
 
@@ -249,6 +249,11 @@ JSON key: `emboss`, boolean.
 
   Set the precision (also known as the specular exponent) of the specular reflections. Low values widely scatter light, whilst large values result in precise highlights.
   JSON key: `embossShiny`, float.
+
+- #### Highlight mask
+
+  Scale the specular highlights by the brightness of the underlying colour, between 0 (no scaling, the default) and 1 (full scaling). With full scaling, regions drawn in black stay black rather than picking up reflections, which is useful for colour maps that fade to black, such as when showing a dye on a dark background.
+  JSON key: `embossHighlightMask`, float in [0, 1]. Default: `0`.
 
 - #### Inclination
 
@@ -446,6 +451,11 @@ VisualPDE allows you to interact directly with simulations via a brush by simply
 
   Set how many timesteps will be performed every time your browser requests a frame from VisualPDE. This setting effectively allows you to speed up/slow down the simulation without altering the timestep, though large values may cause some stuttering on some devices. Must be a numerical value.
   JSON key: `numTimestepsPerFrame`, integer.
+
+- #### Max FPS
+
+  Cap the number of frames per second at which VisualPDE timesteps and renders, or set to 0 (the default) for no cap. Without a cap, displays with high refresh rates (e.g. 120Hz) request frames more often and so run simulations faster than standard 60Hz displays; a cap of 60 makes the speed of a simulation consistent across them. Must be a non-negative numerical value.
+  JSON key: `maxFrameRate`, float. Default: `0` (no cap).
 
 - #### Timestep
 

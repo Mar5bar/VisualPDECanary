@@ -29,6 +29,12 @@ test("fiveColourDisplayTop/Bot: non-empty, contain expected placeholders/colour 
 
 test("embossShader/contourShader: non-empty fragments referencing expected uniforms", () => {
   assert.match(embossShader(), /embossLightDir/);
+  // The highlight mask weights only the specular term, and is a no-op at its default of 0.
+  assert.match(
+    embossShader(),
+    /embossSpecular\s*\*\s*highlightWeight\s*\*\s*pow\(rz, embossShiny\)/,
+  );
+  assert.match(embossShader(), /mix\(1\.0,[^;]*embossHighlightMask\)/);
   assert.match(contourShader(), /contourStep/);
 });
 

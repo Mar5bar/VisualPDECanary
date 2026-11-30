@@ -238,6 +238,7 @@ async function VisualPDE(url) {
   let texHighlightGeneration = 0;
   let isRunning,
     isSuspended = false,
+    lastFrameTimestamp = -Infinity,
     isLoading = true,
     isRecording = false,
     isOptimising = false,
@@ -2044,6 +2045,9 @@ async function VisualPDE(url) {
       embossSpecular: {
         type: "f",
       },
+      embossHighlightMask: {
+        type: "f",
+      },
       embossLightDir: {
         type: "vec3",
       },
@@ -2411,6 +2415,14 @@ async function VisualPDE(url) {
       .add(options, "numTimestepsPerFrame", 1, 1000, 1)
       .name("Steps/frame");
     createOptionSlider(controllers["numTimestepsPerFrame"], 1, 400, 1);
+
+    controllers["maxFrameRate"] = root
+      .add(options, "maxFrameRate")
+      .name("Max FPS")
+      .onChange(function () {
+        lastFrameTimestamp = -Infinity;
+      });
+    controllers["maxFrameRate"].min(0);
 
     controllers["dt"] = root
       .add(options, "dt")
@@ -3238,6 +3250,7 @@ async function VisualPDE(url) {
         "Lava flow": "lavaflow",
         Midnight: "midnight",
         Pastels: "pastels",
+        Periwinkle: "periwinkle",
         Pride: "pride",
         "Red-green": "redGreen",
         Retro: "retro",
@@ -3471,6 +3484,17 @@ async function VisualPDE(url) {
       });
     createOptionSlider(controllers["embossShiny"], 0, 100, 1);
     embossControllers.push(controllers["embossShiny"]);
+
+    controllers["embossHighlightMask"] = root
+      .add(options, "embossHighlightMask")
+      .name("Highlight mask")
+      .onChange(function () {
+        setEmbossUniforms();
+        renderIfNotRunning();
+        updateView(this.property);
+      });
+    createOptionSlider(controllers["embossHighlightMask"], 0, 1, 0.001);
+    embossControllers.push(controllers["embossHighlightMask"]);
 
     controllers["embossTheta"] = root
       .add(options, "embossTheta")
@@ -3971,10 +3995,26 @@ async function VisualPDE(url) {
     });
   }
 
-  function animate() {
+  function animate(timestamp = performance.now()) {
     if (isSuspended) {
       requestAnimationFrame(animate);
       return;
+    }
+    // Optionally cap the frame rate, so that high-refresh-rate displays (e.g. 120Hz) don't
+    // timestep faster than intended. Early ticks are skipped; advancing the target time by a
+    // whole interval (rather than resetting it to now) keeps the average rate at the cap on
+    // displays whose refresh rate isn't a multiple of it.
+    if (options.maxFrameRate > 0) {
+      const next = nextFrameTimestamp(
+        timestamp,
+        lastFrameTimestamp,
+        options.maxFrameRate,
+      );
+      if (next === null) {
+        requestAnimationFrame(animate);
+        return;
+      }
+      lastFrameTimestamp = next;
     }
     if (options.showStats || isOptimising) stats.begin();
 
@@ -4030,6 +4070,26 @@ async function VisualPDE(url) {
     if (isRunning && isOptimising) optimiseFPS();
 
     requestAnimationFrame(animate);
+  }
+
+  /**
+   * Frame-rate capping for animate(). Given the timestamp of the current animation frame, the
+   * reference time of the last frame that ran, and a cap in frames per second, returns null if
+   * this frame should be skipped, or otherwise the new reference time. The reference advances
+   * by a whole interval (rather than jumping to the current time) so that the average rate
+   * matches the cap even when the display's refresh rate isn't a multiple of it, and is never
+   * allowed to fall more than half an interval behind (e.g. after a pause or a slow frame), so
+   * that a stall is never followed by a burst of catch-up frames.
+   * @param {number} timestamp - Current frame time in ms.
+   * @param {number} last - Reference time of the last frame that ran, in ms.
+   * @param {number} maxFrameRate - The cap, in frames per second (> 0).
+   * @returns {number|null}
+   */
+  function nextFrameTimestamp(timestamp, last, maxFrameRate) {
+    const interval = 1000 / maxFrameRate;
+    // A little slack, so that jitter in a display running at exactly the cap doesn't drop frames.
+    if (timestamp - last < interval - 1.5) return null;
+    return Math.max(last + interval, timestamp - interval / 2);
   }
 
   function optimiseFPS() {
@@ -12334,6 +12394,7 @@ async function VisualPDE(url) {
     uniforms.embossShiny.value = options.embossShiny;
     uniforms.embossSmoothness.value = options.embossSmoothness;
     uniforms.embossSpecular.value = options.embossSpecular;
+    uniforms.embossHighlightMask.value = options.embossHighlightMask;
     uniforms.embossLightDir.value = new THREE.Vector3(
       Math.sin(options.embossTheta) * Math.cos(options.embossPhi),
       Math.sin(options.embossTheta) * Math.sin(options.embossPhi),
