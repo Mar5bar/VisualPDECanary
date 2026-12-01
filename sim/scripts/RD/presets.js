@@ -2407,10 +2407,14 @@ presets["FlowBentPipe"] = {
   boundaryConditions_4: "combo",
   brushEnabled: false,
   colourmap: "periwinkle",
-  comboStr_1: "Left: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_2: "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_3: "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
-  comboStr_4: "Left: Dirichlet = (1-chi)*(0.95+0.03*sin(2*pi*5*dp/W+3*t)+0.02*sin(2*pi*11*dp/W-5*t))*(0.5+0.5*smoothstep(-0.9,-0.5,sin(2*pi*t/Tdye))); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_1:
+    "Left: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_2:
+    "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_3:
+    "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
+  comboStr_4:
+    "Left: Dirichlet = (1-chi)*(0.95+0.03*sin(2*pi*5*dp/W+3*t)+0.02*sin(2*pi*11*dp/W-5*t))*(0.5+0.5*smoothstep(-0.9,-0.5,sin(2*pi*t/Tdye))); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
   diffusionStr_1_1: "nu+nu_s*sigma",
   diffusionStr_2_2: "nu+nu_s*sigma",
   diffusionStr_3_3: "nu+nu_s*sigma",
@@ -2426,13 +2430,16 @@ presets["FlowBentPipe"] = {
   embossSmoothness: 0.04,
   embossSpecular: 0.8,
   embossTheta: 0.6,
-  expressions: "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;ch0 = clamp(((xg-(-6.0000))*(5.9000)+(yg-(0.5700))*(0.0000))/34.81000,0.0,1.0);cd0 = sqrt((xg-(-6.0000)-ch0*(5.9000))^2+(yg-(0.5700)-ch0*(0.0000))^2);ch1 = clamp(((xg-(-0.1000))*(0.1981)+(yg-(0.5700))*(0.0081))/0.03933,0.0,1.0);cd1 = sqrt((xg-(-0.1000)-ch1*(0.1981))^2+(yg-(0.5700)-ch1*(0.0081))^2);ch2 = clamp(((xg-(0.0981))*(0.2759)+(yg-(0.5781))*(0.0081))/0.07620,0.0,1.0);cd2 = sqrt((xg-(0.0981)-ch2*(0.2759))^2+(yg-(0.5781)-ch2*(0.0081))^2);ch3 = clamp(((xg-(0.3741))*(0.2259)+(yg-(0.5863))*(-0.0163))/0.05131,0.0,1.0);cd3 = sqrt((xg-(0.3741)-ch3*(0.2259))^2+(yg-(0.5863)-ch3*(-0.0163))^2);ch4 = clamp(((xg-(0.6000))*(0.1344)+(yg-(0.5700))*(-0.0485))/0.02043,0.0,1.0);cd4 = sqrt((xg-(0.6000)-ch4*(0.1344))^2+(yg-(0.5700)-ch4*(-0.0485))^2);ch5 = clamp(((xg-(0.7344))*(0.0844)+(yg-(0.5215))*(-0.0730))/0.01245,0.0,1.0);cd5 = sqrt((xg-(0.7344)-ch5*(0.0844))^2+(yg-(0.5215)-ch5*(-0.0730))^2);ch6 = clamp(((xg-(0.8189))*(0.0311)+(yg-(0.4485))*(-0.0985))/0.01067,0.0,1.0);cd6 = sqrt((xg-(0.8189)-ch6*(0.0311))^2+(yg-(0.4485)-ch6*(-0.0985))^2);ch7 = clamp(((xg-(0.8500))*(-0.0452)+(yg-(0.3500))*(-0.1367))/0.02072,0.0,1.0);cd7 = sqrt((xg-(0.8500)-ch7*(-0.0452))^2+(yg-(0.3500)-ch7*(-0.1367))^2);ch8 = clamp(((xg-(0.8048))*(-0.0985)+(yg-(0.2133))*(-0.1622))/0.03602,0.0,1.0);cd8 = sqrt((xg-(0.8048)-ch8*(-0.0985))^2+(yg-(0.2133)-ch8*(-0.1622))^2);ch9 = clamp(((xg-(0.7063))*(-0.0863)+(yg-(0.0511))*(-0.1511))/0.03028,0.0,1.0);cd9 = sqrt((xg-(0.7063)-ch9*(-0.0863))^2+(yg-(0.0511)-ch9*(-0.1511))^2);ch10 = clamp(((xg-(0.6200))*(-0.0637)+(yg-(-0.1000))*(-0.1278))/0.02039,0.0,1.0);cd10 = sqrt((xg-(0.6200)-ch10*(-0.0637))^2+(yg-(-0.1000)-ch10*(-0.1278))^2);ch11 = clamp(((xg-(0.5563))*(-0.0515)+(yg-(-0.2278))*(-0.1167))/0.01626,0.0,1.0);cd11 = sqrt((xg-(0.5563)-ch11*(-0.0515))^2+(yg-(-0.2278)-ch11*(-0.1167))^2);ch12 = clamp(((xg-(0.5048))*(-0.0048)+(yg-(-0.3444))*(-0.1056))/0.01117,0.0,1.0);cd12 = sqrt((xg-(0.5048)-ch12*(-0.0048))^2+(yg-(-0.3444)-ch12*(-0.1056))^2);ch13 = clamp(((xg-(0.5000))*(0.0578)+(yg-(-0.4500))*(-0.1019))/0.01371,0.0,1.0);cd13 = sqrt((xg-(0.5000)-ch13*(0.0578))^2+(yg-(-0.4500)-ch13*(-0.1019))^2);ch14 = clamp(((xg-(0.5578))*(0.1044)+(yg-(-0.5519))*(-0.0907))/0.01914,0.0,1.0);cd14 = sqrt((xg-(0.5578)-ch14*(0.1044))^2+(yg-(-0.5519)-ch14*(-0.0907))^2);ch15 = clamp(((xg-(0.6622))*(0.1378)+(yg-(-0.6426))*(-0.0574))/0.02228,0.0,1.0);cd15 = sqrt((xg-(0.6622)-ch15*(0.1378))^2+(yg-(-0.6426)-ch15*(-0.0574))^2);ch16 = clamp(((xg-(0.8000))*(0.1815)+(yg-(-0.7000))*(-0.0185))/0.03328,0.0,1.0);cd16 = sqrt((xg-(0.8000)-ch16*(0.1815))^2+(yg-(-0.7000)-ch16*(-0.0185))^2);ch17 = clamp(((xg-(0.9815))*(0.2148)+(yg-(-0.7185))*(0.0148))/0.04636,0.0,1.0);cd17 = sqrt((xg-(0.9815)-ch17*(0.2148))^2+(yg-(-0.7185)-ch17*(0.0148))^2);ch18 = clamp(((xg-(1.1963))*(0.2037)+(yg-(-0.7037))*(0.0537))/0.04438,0.0,1.0);cd18 = sqrt((xg-(1.1963)-ch18*(0.2037))^2+(yg-(-0.7037)-ch18*(0.0537))^2);ch19 = clamp(((xg-(1.4000))*(0.1833)+(yg-(-0.6500))*(0.1019))/0.04398,0.0,1.0);cd19 = sqrt((xg-(1.4000)-ch19*(0.1833))^2+(yg-(-0.6500)-ch19*(0.1019))^2);ch20 = clamp(((xg-(1.5833))*(0.1722)+(yg-(-0.5481))*(0.1407))/0.04947,0.0,1.0);cd20 = sqrt((xg-(1.5833)-ch20*(0.1722))^2+(yg-(-0.5481)-ch20*(0.1407))^2);ch21 = clamp(((xg-(1.7556))*(0.1444)+(yg-(-0.4074))*(0.1574))/0.04564,0.0,1.0);cd21 = sqrt((xg-(1.7556)-ch21*(0.1444))^2+(yg-(-0.4074)-ch21*(0.1574))^2);ch22 = clamp(((xg-(1.9000))*(0.0981)+(yg-(-0.2500))*(0.1807))/0.04230,0.0,1.0);cd22 = sqrt((xg-(1.9000)-ch22*(0.0981))^2+(yg-(-0.2500)-ch22*(0.1807))^2);ch23 = clamp(((xg-(1.9981))*(0.0704)+(yg-(-0.0693))*(0.1974))/0.04392,0.0,1.0);cd23 = sqrt((xg-(1.9981)-ch23*(0.0704))^2+(yg-(-0.0693)-ch23*(0.1974))^2);ch24 = clamp(((xg-(2.0685))*(0.0815)+(yg-(0.1281))*(0.1719))/0.03617,0.0,1.0);cd24 = sqrt((xg-(2.0685)-ch24*(0.0815))^2+(yg-(0.1281)-ch24*(0.1719))^2);ch25 = clamp(((xg-(2.1500))*(0.1000)+(yg-(0.3000))*(0.1356))/0.02838,0.0,1.0);cd25 = sqrt((xg-(2.1500)-ch25*(0.1000))^2+(yg-(0.3000)-ch25*(0.1356))^2);ch26 = clamp(((xg-(2.2500))*(0.1111)+(yg-(0.4356))*(0.1100))/0.02445,0.0,1.0);cd26 = sqrt((xg-(2.2500)-ch26*(0.1111))^2+(yg-(0.4356)-ch26*(0.1100))^2);ch27 = clamp(((xg-(2.3611))*(0.1389)+(yg-(0.5456))*(0.0744))/0.02483,0.0,1.0);cd27 = sqrt((xg-(2.3611)-ch27*(0.1389))^2+(yg-(0.5456)-ch27*(0.0744))^2);ch28 = clamp(((xg-(2.5000))*(0.2037)+(yg-(0.6200))*(0.0237))/0.04206,0.0,1.0);cd28 = sqrt((xg-(2.5000)-ch28*(0.2037))^2+(yg-(0.6200)-ch28*(0.0237))^2);ch29 = clamp(((xg-(2.7037))*(0.2315)+(yg-(0.6437))*(-0.0119))/0.05372,0.0,1.0);cd29 = sqrt((xg-(2.7037)-ch29*(0.2315))^2+(yg-(0.6437)-ch29*(-0.0119))^2);ch30 = clamp(((xg-(2.9352))*(0.1648)+(yg-(0.6319))*(-0.0119))/0.02730,0.0,1.0);cd30 = sqrt((xg-(2.9352)-ch30*(0.1648))^2+(yg-(0.6319)-ch30*(-0.0119))^2);ch31 = clamp(((xg-(3.1000))*(5.9000)+(yg-(0.6200))*(0.0000))/34.81000,0.0,1.0);cd31 = sqrt((xg-(3.1000)-ch31*(5.9000))^2+(yg-(0.6200)-ch31*(0.0000))^2);dc = min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(cd0,cd1),cd2),cd3),cd4),cd5),cd6),cd7),cd8),cd9),cd10),cd11),cd12),cd13),cd14),cd15),cd16),cd17),cd18),cd19),cd20),cd21),cd22),cd23),cd24),cd25),cd26),cd27),cd28),cd29),cd30),cd31);dp = dc;chi = smoothstep(-dx,dx,sc*(dp-W/2));U_in = U*(1+0.6*sin(2*pi*t/T));sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
-  expressionsShow: "0000000000000000000000000000000000000000000000000000000000000000000001110001",
+  expressions:
+    "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;ch0 = clamp(((xg-(-6.0000))*(5.9000)+(yg-(0.5700))*(0.0000))/34.81000,0.0,1.0);cd0 = sqrt((xg-(-6.0000)-ch0*(5.9000))^2+(yg-(0.5700)-ch0*(0.0000))^2);ch1 = clamp(((xg-(-0.1000))*(0.1981)+(yg-(0.5700))*(0.0081))/0.03933,0.0,1.0);cd1 = sqrt((xg-(-0.1000)-ch1*(0.1981))^2+(yg-(0.5700)-ch1*(0.0081))^2);ch2 = clamp(((xg-(0.0981))*(0.2759)+(yg-(0.5781))*(0.0081))/0.07620,0.0,1.0);cd2 = sqrt((xg-(0.0981)-ch2*(0.2759))^2+(yg-(0.5781)-ch2*(0.0081))^2);ch3 = clamp(((xg-(0.3741))*(0.2259)+(yg-(0.5863))*(-0.0163))/0.05131,0.0,1.0);cd3 = sqrt((xg-(0.3741)-ch3*(0.2259))^2+(yg-(0.5863)-ch3*(-0.0163))^2);ch4 = clamp(((xg-(0.6000))*(0.1344)+(yg-(0.5700))*(-0.0485))/0.02043,0.0,1.0);cd4 = sqrt((xg-(0.6000)-ch4*(0.1344))^2+(yg-(0.5700)-ch4*(-0.0485))^2);ch5 = clamp(((xg-(0.7344))*(0.0844)+(yg-(0.5215))*(-0.0730))/0.01245,0.0,1.0);cd5 = sqrt((xg-(0.7344)-ch5*(0.0844))^2+(yg-(0.5215)-ch5*(-0.0730))^2);ch6 = clamp(((xg-(0.8189))*(0.0311)+(yg-(0.4485))*(-0.0985))/0.01067,0.0,1.0);cd6 = sqrt((xg-(0.8189)-ch6*(0.0311))^2+(yg-(0.4485)-ch6*(-0.0985))^2);ch7 = clamp(((xg-(0.8500))*(-0.0452)+(yg-(0.3500))*(-0.1367))/0.02072,0.0,1.0);cd7 = sqrt((xg-(0.8500)-ch7*(-0.0452))^2+(yg-(0.3500)-ch7*(-0.1367))^2);ch8 = clamp(((xg-(0.8048))*(-0.0985)+(yg-(0.2133))*(-0.1622))/0.03602,0.0,1.0);cd8 = sqrt((xg-(0.8048)-ch8*(-0.0985))^2+(yg-(0.2133)-ch8*(-0.1622))^2);ch9 = clamp(((xg-(0.7063))*(-0.0863)+(yg-(0.0511))*(-0.1511))/0.03028,0.0,1.0);cd9 = sqrt((xg-(0.7063)-ch9*(-0.0863))^2+(yg-(0.0511)-ch9*(-0.1511))^2);ch10 = clamp(((xg-(0.6200))*(-0.0637)+(yg-(-0.1000))*(-0.1278))/0.02039,0.0,1.0);cd10 = sqrt((xg-(0.6200)-ch10*(-0.0637))^2+(yg-(-0.1000)-ch10*(-0.1278))^2);ch11 = clamp(((xg-(0.5563))*(-0.0515)+(yg-(-0.2278))*(-0.1167))/0.01626,0.0,1.0);cd11 = sqrt((xg-(0.5563)-ch11*(-0.0515))^2+(yg-(-0.2278)-ch11*(-0.1167))^2);ch12 = clamp(((xg-(0.5048))*(-0.0048)+(yg-(-0.3444))*(-0.1056))/0.01117,0.0,1.0);cd12 = sqrt((xg-(0.5048)-ch12*(-0.0048))^2+(yg-(-0.3444)-ch12*(-0.1056))^2);ch13 = clamp(((xg-(0.5000))*(0.0578)+(yg-(-0.4500))*(-0.1019))/0.01371,0.0,1.0);cd13 = sqrt((xg-(0.5000)-ch13*(0.0578))^2+(yg-(-0.4500)-ch13*(-0.1019))^2);ch14 = clamp(((xg-(0.5578))*(0.1044)+(yg-(-0.5519))*(-0.0907))/0.01914,0.0,1.0);cd14 = sqrt((xg-(0.5578)-ch14*(0.1044))^2+(yg-(-0.5519)-ch14*(-0.0907))^2);ch15 = clamp(((xg-(0.6622))*(0.1378)+(yg-(-0.6426))*(-0.0574))/0.02228,0.0,1.0);cd15 = sqrt((xg-(0.6622)-ch15*(0.1378))^2+(yg-(-0.6426)-ch15*(-0.0574))^2);ch16 = clamp(((xg-(0.8000))*(0.1815)+(yg-(-0.7000))*(-0.0185))/0.03328,0.0,1.0);cd16 = sqrt((xg-(0.8000)-ch16*(0.1815))^2+(yg-(-0.7000)-ch16*(-0.0185))^2);ch17 = clamp(((xg-(0.9815))*(0.2148)+(yg-(-0.7185))*(0.0148))/0.04636,0.0,1.0);cd17 = sqrt((xg-(0.9815)-ch17*(0.2148))^2+(yg-(-0.7185)-ch17*(0.0148))^2);ch18 = clamp(((xg-(1.1963))*(0.2037)+(yg-(-0.7037))*(0.0537))/0.04438,0.0,1.0);cd18 = sqrt((xg-(1.1963)-ch18*(0.2037))^2+(yg-(-0.7037)-ch18*(0.0537))^2);ch19 = clamp(((xg-(1.4000))*(0.1833)+(yg-(-0.6500))*(0.1019))/0.04398,0.0,1.0);cd19 = sqrt((xg-(1.4000)-ch19*(0.1833))^2+(yg-(-0.6500)-ch19*(0.1019))^2);ch20 = clamp(((xg-(1.5833))*(0.1722)+(yg-(-0.5481))*(0.1407))/0.04947,0.0,1.0);cd20 = sqrt((xg-(1.5833)-ch20*(0.1722))^2+(yg-(-0.5481)-ch20*(0.1407))^2);ch21 = clamp(((xg-(1.7556))*(0.1444)+(yg-(-0.4074))*(0.1574))/0.04564,0.0,1.0);cd21 = sqrt((xg-(1.7556)-ch21*(0.1444))^2+(yg-(-0.4074)-ch21*(0.1574))^2);ch22 = clamp(((xg-(1.9000))*(0.0981)+(yg-(-0.2500))*(0.1807))/0.04230,0.0,1.0);cd22 = sqrt((xg-(1.9000)-ch22*(0.0981))^2+(yg-(-0.2500)-ch22*(0.1807))^2);ch23 = clamp(((xg-(1.9981))*(0.0704)+(yg-(-0.0693))*(0.1974))/0.04392,0.0,1.0);cd23 = sqrt((xg-(1.9981)-ch23*(0.0704))^2+(yg-(-0.0693)-ch23*(0.1974))^2);ch24 = clamp(((xg-(2.0685))*(0.0815)+(yg-(0.1281))*(0.1719))/0.03617,0.0,1.0);cd24 = sqrt((xg-(2.0685)-ch24*(0.0815))^2+(yg-(0.1281)-ch24*(0.1719))^2);ch25 = clamp(((xg-(2.1500))*(0.1000)+(yg-(0.3000))*(0.1356))/0.02838,0.0,1.0);cd25 = sqrt((xg-(2.1500)-ch25*(0.1000))^2+(yg-(0.3000)-ch25*(0.1356))^2);ch26 = clamp(((xg-(2.2500))*(0.1111)+(yg-(0.4356))*(0.1100))/0.02445,0.0,1.0);cd26 = sqrt((xg-(2.2500)-ch26*(0.1111))^2+(yg-(0.4356)-ch26*(0.1100))^2);ch27 = clamp(((xg-(2.3611))*(0.1389)+(yg-(0.5456))*(0.0744))/0.02483,0.0,1.0);cd27 = sqrt((xg-(2.3611)-ch27*(0.1389))^2+(yg-(0.5456)-ch27*(0.0744))^2);ch28 = clamp(((xg-(2.5000))*(0.2037)+(yg-(0.6200))*(0.0237))/0.04206,0.0,1.0);cd28 = sqrt((xg-(2.5000)-ch28*(0.2037))^2+(yg-(0.6200)-ch28*(0.0237))^2);ch29 = clamp(((xg-(2.7037))*(0.2315)+(yg-(0.6437))*(-0.0119))/0.05372,0.0,1.0);cd29 = sqrt((xg-(2.7037)-ch29*(0.2315))^2+(yg-(0.6437)-ch29*(-0.0119))^2);ch30 = clamp(((xg-(2.9352))*(0.1648)+(yg-(0.6319))*(-0.0119))/0.02730,0.0,1.0);cd30 = sqrt((xg-(2.9352)-ch30*(0.1648))^2+(yg-(0.6319)-ch30*(-0.0119))^2);ch31 = clamp(((xg-(3.1000))*(5.9000)+(yg-(0.6200))*(0.0000))/34.81000,0.0,1.0);cd31 = sqrt((xg-(3.1000)-ch31*(5.9000))^2+(yg-(0.6200)-ch31*(0.0000))^2);dc = min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(min(cd0,cd1),cd2),cd3),cd4),cd5),cd6),cd7),cd8),cd9),cd10),cd11),cd12),cd13),cd14),cd15),cd16),cd17),cd18),cd19),cd20),cd21),cd22),cd23),cd24),cd25),cd26),cd27),cd28),cd29),cd30),cd31);dp = dc;chi = smoothstep(-dx,dx,sc*(dp-W/2));U_in = U*(1+0.6*sin(2*pi*t/T));sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
+  expressionsShow:
+    "0000000000000000000000000000000000000000000000000000000000000000000001110001",
   initCond_1: "0",
   initCond_2: "0",
   initCond_3: "0",
   initCond_4: "0",
-  kineticParams: "U = 1 in [0, 1.2];nu = 0.0001 in [0.00005, 0.002];lambda = 0.01 in [0, 0.2];W = 0.32;T = 6;Tdye = 4;D = 0.00001;c = 12;nu_s = 0.01;l_s = 0.25;",
+  kineticParams:
+    "U = 1 in [0, 1.2];nu = 0.0001 in [0.00005, 0.002];lambda = 0.01 in [0, 0.2];W = 0.32;T = 6;Tdye = 4;D = 0.00001;c = 12;nu_s = 0.01;l_s = 0.25;",
   maxColourValue: "0.85",
   maxFrameRate: 60,
   minColourValue: "0",
@@ -2535,10 +2542,14 @@ presets["FlowValveChamber"] = {
   boundaryConditions_4: "combo",
   brushEnabled: false,
   colourmap: "periwinkle",
-  comboStr_1: "Left: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_2: "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_3: "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
-  comboStr_4: "Left: Dirichlet = (1-chi)*(0.95+0.03*sin(2*pi*5*dp/W+3*t)+0.02*sin(2*pi*11*dp/W-5*t))*(0.5+0.5*smoothstep(-0.9,-0.5,sin(2*pi*t/Tdye))); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_1:
+    "Left: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_2:
+    "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_3:
+    "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
+  comboStr_4:
+    "Left: Dirichlet = (1-chi)*(0.95+0.03*sin(2*pi*5*dp/W+3*t)+0.02*sin(2*pi*11*dp/W-5*t))*(0.5+0.5*smoothstep(-0.9,-0.5,sin(2*pi*t/Tdye))); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
   diffusionStr_1_1: "nu+nu_s*sigma",
   diffusionStr_2_2: "nu+nu_s*sigma",
   diffusionStr_3_3: "nu+nu_s*sigma",
@@ -2554,13 +2565,15 @@ presets["FlowValveChamber"] = {
   embossSmoothness: 0.04,
   embossSpecular: 0.8,
   embossTheta: 0.6,
-  expressions: "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;dpipe = max(abs(yg-y0)-W/2, xg-xs);hb = ht + sl*abs(xg-xt);dbow = max((abs(yg-y0)-hb)/sqrt(1+sl^2), xs-0.02-xg);chi = smoothstep(-dx,dx,sc*min(dpipe,dbow));dp = abs(yg-y0);U_in = U*(0.55+0.45*sin(2*pi*t/T)^2);sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
+  expressions:
+    "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;dpipe = max(abs(yg-y0)-W/2, xg-xs);hb = ht + sl*abs(xg-xt);dbow = max((abs(yg-y0)-hb)/sqrt(1+sl^2), xs-0.02-xg);chi = smoothstep(-dx,dx,sc*min(dpipe,dbow));dp = abs(yg-y0);U_in = U*(0.55+0.45*sin(2*pi*t/T)^2);sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
   expressionsShow: "00000010110001",
   initCond_1: "0",
   initCond_2: "0",
   initCond_3: "0",
   initCond_4: "0",
-  kineticParams: "U = 0.6 in [0, 0.8];nu = 0.0001 in [0.00005, 0.002];lambda = 0.03 in [0, 0.2];W = 0.6;y0 = 0.1;xs = 0.45;xt = 1.4;ht = 0.12;sl = 0.85;T = 5;Tdye = 4;D = 0.00001;c = 12;nu_s = 0.01;l_s = 0.25;",
+  kineticParams:
+    "U = 0.6 in [0, 0.8];nu = 0.0001 in [0.00005, 0.002];lambda = 0.03 in [0, 0.2];W = 0.6;y0 = 0.1;xs = 0.45;xt = 1.4;ht = 0.12;sl = 0.85;T = 5;Tdye = 4;D = 0.00001;c = 12;nu_s = 0.01;l_s = 0.25;",
   maxColourValue: "0.85",
   maxFrameRate: 60,
   minColourValue: "0",
@@ -2663,10 +2676,14 @@ presets["FlowYJunction"] = {
   boundaryConditions_4: "combo",
   brushEnabled: false,
   colourmap: "periwinkle",
-  comboStr_1: "Left: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_2: "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_3: "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
-  comboStr_4: "Left: Dirichlet = (1-chi)*(0.95+0.03*sin(2*pi*5*dp/W+3*t)+0.02*sin(2*pi*11*dp/W-5*t))*(0.5+0.5*smoothstep(-0.9,-0.5,sin(2*pi*t/Tdye))); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_1:
+    "Left: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_2:
+    "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_3:
+    "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
+  comboStr_4:
+    "Left: Dirichlet = (1-chi)*(0.95+0.03*sin(2*pi*5*dp/W+3*t)+0.02*sin(2*pi*11*dp/W-5*t))*(0.5+0.5*smoothstep(-0.9,-0.5,sin(2*pi*t/Tdye))); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
   diffusionStr_1_1: "nu+nu_s*sigma",
   diffusionStr_2_2: "nu+nu_s*sigma",
   diffusionStr_3_3: "nu+nu_s*sigma",
@@ -2682,13 +2699,15 @@ presets["FlowYJunction"] = {
   embossSmoothness: 0.04,
   embossSpecular: 0.8,
   embossTheta: 0.6,
-  expressions: "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;dm = max(abs(yg-0.25)-W/2, xg-1.75);uh0 = clamp(((xg-(1.6000))*(0.7000)+(yg-(0.2500))*(0.3700))/0.62690,0.0,1.0);ud0 = sqrt((xg-(1.6000)-uh0*(0.7000))^2+(yg-(0.2500)-uh0*(0.3700))^2);uh1 = clamp(((xg-(2.3000))*(0.8000)+(yg-(0.6200))*(0.4300))/0.82490,0.0,1.0);ud1 = sqrt((xg-(2.3000)-uh1*(0.8000))^2+(yg-(0.6200)-uh1*(0.4300))^2);uh2 = clamp(((xg-(3.1000))*(2.9000)+(yg-(1.0500))*(1.5600))/10.84360,0.0,1.0);ud2 = sqrt((xg-(3.1000)-uh2*(2.9000))^2+(yg-(1.0500)-uh2*(1.5600))^2);du = min(min(ud0,ud1),ud2);lh0 = clamp(((xg-(1.6000))*(0.5000)+(yg-(0.2500))*(-0.5500))/0.55250,0.0,1.0);ld0 = sqrt((xg-(1.6000)-lh0*(0.5000))^2+(yg-(0.2500)-lh0*(-0.5500))^2);lh1 = clamp(((xg-(2.1000))*(0.3000)+(yg-(-0.3000))*(-0.8000))/0.73000,0.0,1.0);ld1 = sqrt((xg-(2.1000)-lh1*(0.3000))^2+(yg-(-0.3000)-lh1*(-0.8000))^2);lh2 = clamp(((xg-(2.4000))*(0.8000)+(yg-(-1.1000))*(-2.1300))/5.17690,0.0,1.0);ld2 = sqrt((xg-(2.4000)-lh2*(0.8000))^2+(yg-(-1.1000)-lh2*(-2.1300))^2);dl = min(min(ld0,ld1),ld2);gu = smoothstep(-0.7,0.7,sin(2*pi*t/T));gl = smoothstep(-0.7,0.7,sin(2*pi*t/T+2.0));vu = smoothstep(-dx,dx,sc*(0.13*(1-gu)-sqrt((xg-1.845)^2+(yg-0.38)^2)));vl = smoothstep(-dx,dx,sc*(0.13*(1-gl)-sqrt((xg-1.775)^2+(yg-0.0575)^2)));chi = max(smoothstep(-dx,dx,sc*min(dm,min(du-W/2,dl-W/2))), max(vu,vl));dp = abs(yg-0.25);U_in = U*smoothstep(0.3,0.75,max(gu,gl));sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
+  expressions:
+    "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;dm = max(abs(yg-0.25)-W/2, xg-1.75);uh0 = clamp(((xg-(1.6000))*(0.7000)+(yg-(0.2500))*(0.3700))/0.62690,0.0,1.0);ud0 = sqrt((xg-(1.6000)-uh0*(0.7000))^2+(yg-(0.2500)-uh0*(0.3700))^2);uh1 = clamp(((xg-(2.3000))*(0.8000)+(yg-(0.6200))*(0.4300))/0.82490,0.0,1.0);ud1 = sqrt((xg-(2.3000)-uh1*(0.8000))^2+(yg-(0.6200)-uh1*(0.4300))^2);uh2 = clamp(((xg-(3.1000))*(2.9000)+(yg-(1.0500))*(1.5600))/10.84360,0.0,1.0);ud2 = sqrt((xg-(3.1000)-uh2*(2.9000))^2+(yg-(1.0500)-uh2*(1.5600))^2);du = min(min(ud0,ud1),ud2);lh0 = clamp(((xg-(1.6000))*(0.5000)+(yg-(0.2500))*(-0.5500))/0.55250,0.0,1.0);ld0 = sqrt((xg-(1.6000)-lh0*(0.5000))^2+(yg-(0.2500)-lh0*(-0.5500))^2);lh1 = clamp(((xg-(2.1000))*(0.3000)+(yg-(-0.3000))*(-0.8000))/0.73000,0.0,1.0);ld1 = sqrt((xg-(2.1000)-lh1*(0.3000))^2+(yg-(-0.3000)-lh1*(-0.8000))^2);lh2 = clamp(((xg-(2.4000))*(0.8000)+(yg-(-1.1000))*(-2.1300))/5.17690,0.0,1.0);ld2 = sqrt((xg-(2.4000)-lh2*(0.8000))^2+(yg-(-1.1000)-lh2*(-2.1300))^2);dl = min(min(ld0,ld1),ld2);gu = smoothstep(-0.7,0.7,sin(2*pi*t/T));gl = smoothstep(-0.7,0.7,sin(2*pi*t/T+2.0));vu = smoothstep(-dx,dx,sc*(0.13*(1-gu)-sqrt((xg-1.845)^2+(yg-0.38)^2)));vl = smoothstep(-dx,dx,sc*(0.13*(1-gl)-sqrt((xg-1.775)^2+(yg-0.0575)^2)));chi = max(smoothstep(-dx,dx,sc*min(dm,min(du-W/2,dl-W/2))), max(vu,vl));dp = abs(yg-0.25);U_in = U*smoothstep(0.3,0.75,max(gu,gl));sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
   expressionsShow: "000000000000000000000010110001",
   initCond_1: "0",
   initCond_2: "0",
   initCond_3: "0",
   initCond_4: "0",
-  kineticParams: "U = 1.2 in [0, 1.4];nu = 0.00008 in [0.00005, 0.002];lambda = 0.03 in [0, 0.2];W = 0.22;T = 8;Tdye = 4;D = 0.00001;c = 12;nu_s = 0.01;l_s = 0.25;",
+  kineticParams:
+    "U = 1.2 in [0, 1.4];nu = 0.00008 in [0.00005, 0.002];lambda = 0.03 in [0, 0.2];W = 0.22;T = 8;Tdye = 4;D = 0.00001;c = 12;nu_s = 0.01;l_s = 0.25;",
   maxColourValue: "0.85",
   maxFrameRate: 60,
   minColourValue: "0",
@@ -2791,10 +2810,14 @@ presets["FlowWavyChannel"] = {
   boundaryConditions_4: "combo",
   brushEnabled: false,
   colourmap: "periwinkle",
-  comboStr_1: "Left: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_2: "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_3: "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
-  comboStr_4: "Left: Dirichlet = (1-chi)*(0.95+0.03*sin(2*pi*5*dp/W+3*t)+0.02*sin(2*pi*11*dp/W-5*t))*(0.5+0.5*smoothstep(-0.9,-0.5,sin(2*pi*t/Tdye))); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_1:
+    "Left: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_2:
+    "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_3:
+    "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
+  comboStr_4:
+    "Left: Dirichlet = (1-chi)*(0.95+0.03*sin(2*pi*5*dp/W+3*t)+0.02*sin(2*pi*11*dp/W-5*t))*(0.5+0.5*smoothstep(-0.9,-0.5,sin(2*pi*t/Tdye))); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
   diffusionStr_1_1: "nu+nu_s*sigma",
   diffusionStr_2_2: "nu+nu_s*sigma",
   diffusionStr_3_3: "nu+nu_s*sigma",
@@ -2810,13 +2833,15 @@ presets["FlowWavyChannel"] = {
   embossSmoothness: 0.04,
   embossSpecular: 0.8,
   embossTheta: 0.6,
-  expressions: "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;yc = A*cos(k*xg+ph);ycp = -A*k*sin(k*xg+ph);dp = abs(yg-yc)/sqrt(1+ycp^2);chi = smoothstep(-dx,dx,sc*(dp-W/2));U_in = U;sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
+  expressions:
+    "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;yc = A*cos(k*xg+ph);ycp = -A*k*sin(k*xg+ph);dp = abs(yg-yc)/sqrt(1+ycp^2);chi = smoothstep(-dx,dx,sc*(dp-W/2));U_in = U;sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
   expressionsShow: "0000001110001",
   initCond_1: "0",
   initCond_2: "0",
   initCond_3: "0",
   initCond_4: "0",
-  kineticParams: "U = 1 in [0, 1.2];nu = 0.0001 in [0.00005, 0.002];lambda = 0.01 in [0, 0.2];W = 0.42;A = 0.4;k = 2*pi/3;ph = 0.4;Tdye = 4;D = 0.00001;c = 6;nu_s = 0.01;l_s = 0.25;",
+  kineticParams:
+    "U = 1 in [0, 1.2];nu = 0.0001 in [0.00005, 0.002];lambda = 0.01 in [0, 0.2];W = 0.42;A = 0.4;k = 2*pi/3;ph = 0.4;Tdye = 4;D = 0.00001;c = 6;nu_s = 0.01;l_s = 0.25;",
   maxColourValue: "0.85",
   maxFrameRate: 60,
   minColourValue: "0",
@@ -2919,10 +2944,14 @@ presets["FlowContraction"] = {
   boundaryConditions_4: "combo",
   brushEnabled: false,
   colourmap: "periwinkle",
-  comboStr_1: "Left: Dirichlet = U_in*1.5*max(1-(dp/H0)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_2: "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_3: "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
-  comboStr_4: "Left: Dirichlet = (1-chi)*0.65; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_1:
+    "Left: Dirichlet = U_in*1.5*max(1-(dp/H0)^2,0); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_2:
+    "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_3:
+    "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
+  comboStr_4:
+    "Left: Dirichlet = (1-chi)*0.65; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
   diffusionStr_1_1: "nu+nu_s*sigma",
   diffusionStr_2_2: "nu+nu_s*sigma",
   diffusionStr_3_3: "nu+nu_s*sigma",
@@ -2938,13 +2967,15 @@ presets["FlowContraction"] = {
   embossSmoothness: 0.04,
   embossSpecular: 0.8,
   embossTheta: 0.6,
-  expressions: "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;hc = clamp(H0 - (H0-h1)*(xg-x1)/(x2-x1), h1, H0);dp = abs(yg);chi = smoothstep(-dx,dx,sc*(dp-hc)/sqrt(1+((H0-h1)/(x2-x1))^2*ind(xg>x1 && xg<x2)));U_in = U*(0.15+1.6*exp(-mod(t,T)/2)*smoothstep(0,1,mod(t,T)));sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
+  expressions:
+    "sc = min(L_x/3,L_y/2);xg = (x-L_x/2)/sc+1.5;yg = y/sc;hc = clamp(H0 - (H0-h1)*(xg-x1)/(x2-x1), h1, H0);dp = abs(yg);chi = smoothstep(-dx,dx,sc*(dp-hc)/sqrt(1+((H0-h1)/(x2-x1))^2*ind(xg>x1 && xg<x2)));U_in = U*(0.15+1.6*exp(-mod(t,T)/2)*smoothstep(0,1,mod(t,T)));sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
   expressionsShow: "000001110001",
   initCond_1: "0",
   initCond_2: "0",
   initCond_3: "0",
   initCond_4: "0",
-  kineticParams: "U = 0.15 in [0, 0.2];nu = 0.0002 in [0.00005, 0.002];lambda = 0 in [0, 0.2];H0 = 0.55;h1 = 0.06;x1 = 0.45;x2 = 1.5;T = 14;D = 0.00001;c = 12;nu_s = 0.01;l_s = 0.25;",
+  kineticParams:
+    "U = 0.15 in [0, 0.2];nu = 0.0002 in [0.00005, 0.002];lambda = 0 in [0, 0.2];H0 = 0.55;h1 = 0.06;x1 = 0.45;x2 = 1.5;T = 14;D = 0.00001;c = 12;nu_s = 0.01;l_s = 0.25;",
   maxColourValue: "0.85",
   maxFrameRate: 60,
   minColourValue: "0",
@@ -3047,10 +3078,13 @@ presets["FlowBuoyantPlume"] = {
   boundaryConditions_4: "combo",
   brushEnabled: false,
   colourmap: "periwinkle",
-  comboStr_1: "Top: Neumann = 0; Bottom: Dirichlet = 0.35*V*vent*(sin(11*x-2.9*t)*sin(5.3*x+4.1*t)+sin(19*x+3.1*t)*sin(2.7*x-1.3*t))/2;",
-  comboStr_2: "Top: Neumann = 0; Bottom: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0);",
+  comboStr_1:
+    "Top: Neumann = 0; Bottom: Dirichlet = 0.35*V*vent*(sin(11*x-2.9*t)*sin(5.3*x+4.1*t)+sin(19*x+3.1*t)*sin(2.7*x-1.3*t))/2;",
+  comboStr_2:
+    "Top: Neumann = 0; Bottom: Dirichlet = U_in*1.5*max(1-(2*dp/W)^2,0);",
   comboStr_3: "Top: Dirichlet = 0; Bottom: Neumann = 0;",
-  comboStr_4: "Top: Neumann = 0; Bottom: Dirichlet = vent*(0.9+0.05*sin(7*x+11*t));",
+  comboStr_4:
+    "Top: Neumann = 0; Bottom: Dirichlet = vent*(0.9+0.05*sin(7*x+11*t));",
   diffusionStr_1_1: "nu+nu_s*sigma",
   diffusionStr_2_2: "nu+nu_s*sigma",
   diffusionStr_3_3: "nu+nu_s*sigma",
@@ -3066,13 +3100,15 @@ presets["FlowBuoyantPlume"] = {
   embossSmoothness: 0.04,
   embossSpecular: 0.8,
   embossTheta: 0.6,
-  expressions: "x0 = L_x/2;dp = abs(x-x0);chi = 0.0;vent = max(1-(2*dp/W)^2,0);U_in = V*(1+0.2*sin(2*pi*t/T)+0.5*(sin(13*x+2.3*t)*sin(7.1*x-3.7*t)+sin(23*x-5.3*t)*sin(3.3*x+1.9*t))/2);sigma = smoothstep(L_y-l_s,L_y,y);A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
+  expressions:
+    "x0 = L_x/2;dp = abs(x-x0);chi = 0.0;vent = max(1-(2*dp/W)^2,0);U_in = V*(1+0.2*sin(2*pi*t/T)+0.5*(sin(13*x+2.3*t)*sin(7.1*x-3.7*t)+sin(23*x-5.3*t)*sin(3.3*x+1.9*t))/2);sigma = smoothstep(L_y-l_s,L_y,y);A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
   expressionsShow: "0010110001",
   initCond_1: "0",
   initCond_2: "0",
   initCond_3: "0",
   initCond_4: "0",
-  kineticParams: "V = 0.8 in [0, 1];beta = 1 in [0, 2];nu = 0.0001 in [0.00005, 0.002];lambda = 0.08 in [0, 0.2];W = 0.6;T = 3;D = 0.00001;c = 10;nu_s = 0.01;l_s = 0.25;",
+  kineticParams:
+    "V = 0.8 in [0, 1];beta = 1 in [0, 2];nu = 0.0001 in [0.00005, 0.002];lambda = 0.08 in [0, 0.2];W = 0.6;T = 3;D = 0.00001;c = 10;nu_s = 0.01;l_s = 0.25;",
   maxColourValue: "0.85",
   maxFrameRate: 60,
   minColourValue: "0",
@@ -3175,10 +3211,14 @@ presets["FlowValidationPoiseuille"] = {
   boundaryConditions_4: "combo",
   brushEnabled: false,
   colourmap: "periwinkle",
-  comboStr_1: "Left: Dirichlet = U*(1-chi); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_2: "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_3: "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
-  comboStr_4: "Left: Dirichlet = (1-chi)*(0.5+0.4*sin(2*pi*5*y/W)); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_1:
+    "Left: Dirichlet = U*(1-chi); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_2:
+    "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_3:
+    "Left: Neumann = 0; Right: Dirichlet = 0; Top: Dirichlet = 0; Bottom: Dirichlet = 0;",
+  comboStr_4:
+    "Left: Dirichlet = (1-chi)*(0.5+0.4*sin(2*pi*5*y/W)); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
   diffusionStr_1_1: "nu+nu_s*sigma",
   diffusionStr_2_2: "nu+nu_s*sigma",
   diffusionStr_3_3: "nu+nu_s*sigma",
@@ -3194,13 +3234,15 @@ presets["FlowValidationPoiseuille"] = {
   embossSmoothness: 0.04,
   embossSpecular: 0.8,
   embossTheta: 0.6,
-  expressions: "dp = abs(y);chi = smoothstep(-dx,dx,dp-W/2);U_in = U;sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
+  expressions:
+    "dp = abs(y);chi = smoothstep(-dx,dx,dp-W/2);U_in = U;sigma = max(smoothstep(L_x-l_s,L_x,x),smoothstep(L_y/2-l_s,L_y/2,abs(y)));A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
   expressionsShow: "01110001",
   initCond_1: "U*(1-chi)",
   initCond_2: "0",
   initCond_3: "0",
   initCond_4: "0",
-  kineticParams: "U = 1;nu = 0.003;lambda = 0;W = 0.3;D = 0.0001;c = 10;nu_s = 0.01;l_s = 0.25;",
+  kineticParams:
+    "U = 1;nu = 0.003;lambda = 0;W = 0.3;D = 0.0001;c = 10;nu_s = 0.01;l_s = 0.25;",
   maxColourValue: "0.85",
   maxFrameRate: 60,
   minColourValue: "0",
@@ -3303,10 +3345,14 @@ presets["FlowValidationCylinder"] = {
   boundaryConditions_4: "combo",
   brushEnabled: false,
   colourmap: "periwinkle",
-  comboStr_1: "Left: Dirichlet = U; Right: Neumann = 0; Top: Dirichlet = U; Bottom: Dirichlet = U;",
-  comboStr_2: "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_3: "Left: Neumann = 0; Right: Dirichlet = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
-  comboStr_4: "Left: Dirichlet = 0.5+0.4*sin(40*y); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_1:
+    "Left: Dirichlet = U; Right: Neumann = 0; Top: Dirichlet = U; Bottom: Dirichlet = U;",
+  comboStr_2:
+    "Left: Dirichlet = 0; Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_3:
+    "Left: Neumann = 0; Right: Dirichlet = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
+  comboStr_4:
+    "Left: Dirichlet = 0.5+0.4*sin(40*y); Right: Neumann = 0; Top: Neumann = 0; Bottom: Neumann = 0;",
   diffusionStr_1_1: "nu+nu_s*sigma",
   diffusionStr_2_2: "nu+nu_s*sigma",
   diffusionStr_3_3: "nu+nu_s*sigma",
@@ -3322,13 +3368,15 @@ presets["FlowValidationCylinder"] = {
   embossSmoothness: 0.04,
   embossSpecular: 0.8,
   embossTheta: 0.6,
-  expressions: "dp = 0.0;chi = smoothstep(-dx,dx,Dc/2-sqrt((x-xc)^2+(y-0.01)^2));U_in = U;sigma = 0.0;A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
+  expressions:
+    "dp = 0.0;chi = smoothstep(-dx,dx,Dc/2-sqrt((x-xc)^2+(y-0.01)^2));U_in = U;sigma = 0.0;A_u = (2*(u*u_x+v*u_y)+max(u,0)*u_xb2+min(u,0)*u_xf2+max(v,0)*u_yb2+min(v,0)*u_yf2)/3;A_v = (2*(u*v_x+v*v_y)+max(u,0)*v_xb2+min(u,0)*v_xf2+max(v,0)*v_yb2+min(v,0)*v_yf2)/3;A_S = (2*(u*S_x+v*S_y)+max(u,0)*S_xb2+min(u,0)*S_xf2+max(v,0)*S_yb2+min(v,0)*S_yf2)/3;eta = dt;",
   expressionsShow: "01110001",
   initCond_1: "U*(1-chi)",
   initCond_2: "0",
   initCond_3: "0",
   initCond_4: "0",
-  kineticParams: "U = 1;nu = 0.002;lambda = 0;Dc = 0.2;xc = 0.8;D = 0.0001;c = 10;nu_s = 0.01;l_s = 0.25;",
+  kineticParams:
+    "U = 1;nu = 0.002;lambda = 0;Dc = 0.2;xc = 0.8;D = 0.0001;c = 10;nu_s = 0.01;l_s = 0.25;",
   maxColourValue: "0.85",
   maxFrameRate: 60,
   minColourValue: "0",
