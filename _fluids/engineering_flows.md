@@ -16,13 +16,13 @@ We're aiming to capture the *qualitative* behaviour of these flows - where eddie
 
 # The flows
 
-Each of these simulations shows a dye carried by the flow. Press {{ layout.views }} to instead see the walls of the device, the speed of the fluid, its vorticity (how much it is spinning), or its pressure.
+Each of these simulations shows a dye carried by the flow. Press {{ layout.views }} to outline the walls and valves of the device, or to instead see the speed of the fluid, its vorticity (how much it is spinning), or its pressure.
 
 * [**A bent pipe**](/sim/?preset=FlowBentPipe). Fluid is pumped through an S-shaped pipe with a gently pulsing flow rate. At each bend, the flow peels away from the inside wall (known as 'separation'), shedding eddies that tumble along the pipe and mix the dye.
 
 * [**A jet through a valve**](/sim/?preset=FlowValveChamber). Fluid is forced through a narrow throat between two cones. It emerges as a jet, whose edges roll up into vortices that break down into a chaotic, mixing flow in the widening cone.
 
-* [**A switching junction**](/sim/?preset=FlowYJunction). A pipe splits into two branches, each with a valve that opens and closes in turn. Watch the flow redirect itself as the valves switch. When both valves are shut, the flow stops entirely: there's nowhere for the fluid to go.
+* [**A switching junction**](/sim/?preset=FlowYJunction). A pipe splits into two branches, each with a valve that opens and closes in turn. Watch the flow redirect itself as the valves switch, and squeeze past each valve as it opens. When both valves are shut, the flow stops entirely: there's nowhere for the fluid to go.
 
 * [**A wavy channel**](/sim/?preset=FlowWavyChannel). Fluid flows smoothly through the first part of a sinuous channel. After the trough, the flow separates from the wall, and a train of vortices is shed along the rising section. Their dark cores are pockets of undyed fluid trapped by the spinning flow.
 
@@ -55,7 +55,7 @@ For the plume, the dye also marks warm fluid. We then add a buoyancy force $\bet
 
 Rather than shaping the computational domain to fit each device, we fill a rectangle with fluid and make the walls out of a very resistive 'porous' material. The function $\chi(x,y)$ is equal to 1 inside the walls and 0 in the fluid, smoothly changing between the two over a couple of grid points. Inside the walls, the term $-\chi\v{u}/\eta$ brings the fluid to rest very quickly.
 
-This is known as Brinkman penalisation [(Angot, Bruneau & Fabrie, 1999)](https://doi.org/10.1007/s002110050401). As $\eta \to 0$, it reproduces the usual 'no-slip' condition, where fluid sticks to the walls. We take $\eta$ equal to the timestep, which stops the fluid inside the walls within a single step. Valves are simply walls that appear and disappear over time.
+This is known as Brinkman penalisation [(Angot, Bruneau & Fabrie, 1999)](https://doi.org/10.1007/s002110050401). As $\eta \to 0$, it reproduces the usual 'no-slip' condition, where fluid sticks to the walls. We take $\eta$ equal to the timestep, which stops the fluid inside the walls within a single step. Valves are discs of wall that grow to close off a pipe and shrink to open it again. Because the fluid is incompressible, it can't be pushed into a closed pipe, so the flow into the junction is turned down before both of its valves shut.
 
 ## Inflow and outflow
 
@@ -71,7 +71,7 @@ VisualPDE can't solve the incompressibility condition $\vnabla\cdot\v{u} = 0$ di
 
 $$\pd{p}{t} = -c^2\vnabla \cdot \v{u} + \nu\nabla^2 p,$$
 
-which is known as entropically damped artificial compressibility [(Clausen, 2013)](https://doi.org/10.1103/PhysRevE.87.013309). Here, $c$ is the speed of pressure waves, which must be fast compared to the flow. We use $c=6$, about six times the typical flow speed, which keeps $\vnabla\cdot\v{u}$ small whilst letting the simulation run quickly. The plume uses $c = 10$, as its fastest puffs move more quickly.
+which is known as entropically damped artificial compressibility [(Clausen, 2013)](https://doi.org/10.1103/PhysRevE.87.013309). Here, $c$ is the speed of pressure waves, which must be fast compared to the flow. We use $c = 12$ in the bent pipe, valve, junction and contraction, whose flows pulse or switch, and $c = 6$ and $c = 10$ in the steadier wavy channel and plume. This keeps $\vnabla\cdot\v{u}$ small whilst letting the simulations run quickly. One consequence is worth knowing: during sudden changes, such as the start of each dose in the contraction, the fluid behaves a little as if it were in a flexible tube. Some of it is briefly stored by compressing it, so the change takes a moment to reach the far end of the device. The flow averaged over time is unaffected.
 
 A few other choices are worth knowing about:
 
@@ -87,7 +87,7 @@ We checked the method against two classical flows, which are included as simulat
 * [**Flow in a straight channel**](/sim/?preset=FlowValidationPoiseuille). A uniform flow entering a channel should settle into a parabolic profile, with a maximum speed exactly 1.5 times its average speed ([Poiseuille flow](https://en.wikipedia.org/wiki/Hagen%E2%80%93Poiseuille_flow)). Our simulation gives a ratio of 1.53, an error of 2%, which falls to 0.5% on a grid three times finer. The pressure drop along the channel is within 6% of its exact value (2% on the finer grid), and the fluid inside the walls moves at less than 0.1% of the flow speed.
 * [**Flow past a cylinder**](/sim/?preset=FlowValidationCylinder). At a Reynolds number of 100, the wake behind a cylinder sheds vortices at a frequency given by a Strouhal number of about 0.165 [(Williamson, 1996)](https://doi.org/10.1146/annurev.fl.28.010196.002401). Our simulation gives 0.175. This is a little high because, to fit on the screen, the cylinder sits only four diameters downstream of the inflow, which holds the oncoming flow perfectly uniform. Moving the cylinder ten diameters from the inflow, in a larger domain and on a finer grid, gives 0.166.
 
-We also checked that the speed ratio, the pressure drop, and the shedding frequency all change by less than 1% when the pressure-wave speed $c$ is reduced from 10 to 6, the value used in the device simulations.
+We also checked that the speed ratio, the pressure drop, and the shedding frequency all change by less than 1% when the pressure-wave speed $c$ is reduced from 10 to 6, the lowest value used in the device simulations.
 
 That said, please take these simulations with a healthy pinch of salt. In particular:
 
