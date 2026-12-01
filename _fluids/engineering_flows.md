@@ -47,7 +47,7 @@ The dye is a passive scalar $S$, which is carried along by the flow and diffuses
 
 $$\pd{S}{t} + \v{u}\cdot\vnabla S = D\nabla^2 S - \lambda S.$$
 
-The final term lets old dye fade at a slow rate $\lambda$ (the parameter `fade`). Dye is added to the flow at the inlet of each device, in pulses, so that patches of undyed (black) fluid show the motion.
+The final term lets old dye fade at a slow rate $\lambda$. Dye is added to the flow at the inlet of each device, in pulses, so that patches of undyed (black) fluid show the motion.
 
 For the plume, the dye also marks warm fluid. We then add a buoyancy force $\beta S$ to the vertical velocity equation, which is the [Boussinesq approximation](https://en.wikipedia.org/wiki/Boussinesq_approximation_(buoyancy)) also used in our [thermal convection](/fluids/thermal_convection) example.
 
@@ -63,7 +63,7 @@ Fluid enters through the left-hand edge of the domain (or the bottom, for the pl
 
 All other edges are left 'open': there, we set $p=0$ and impose zero normal derivatives on the velocity, so fluid can leave freely. Wherever an edge passes through a wall, the walls hold the fluid at rest anyway, so the same conditions can be used for every device.
 
-Open boundaries are a common source of trouble in fluid simulations, as eddies leaving the domain can reflect back in and grow. To avoid this, we add a thin 'sponge' layer next to each open edge, where the viscosity is increased and the dye is removed. This calms the flow just before it leaves the screen.
+Open boundaries are a common source of trouble in fluid simulations, as eddies leaving the domain can reflect back in and grow. To avoid this, we add a thin 'sponge' layer next to each open edge, where the viscosity is increased by $\nu_s$ and the dye is removed. In the equations, $\sigma$ marks the sponge layers, rising from 0 to 1 across them. This calms the flow just before it leaves the screen.
 
 # Numerical details
 
@@ -75,7 +75,7 @@ which is known as entropically damped artificial compressibility [(Clausen, 2013
 
 A few other choices are worth knowing about:
 
-* **Advection.** The transport terms, such as $\v{u}\cdot\vnabla S$, are computed with a third-order 'upwind' scheme, which takes values from the direction the flow is coming from [(Kawamura, Takami & Kuwahara, 1986)](https://doi.org/10.1016/0169-5983(86)90014-6). This keeps the dye sharp, but slightly damps the very smallest eddies, those only a few grid points across. In VisualPDE syntax, the derivative for positive $u$ is `(S_xb2 + 2*S_x)/3`.
+* **Advection.** The transport terms, such as $\v{u}\cdot\vnabla S$, are computed with a third-order 'upwind' scheme, which takes values from the direction the flow is coming from [(Kawamura, Takami & Kuwahara, 1986)](https://doi.org/10.1016/0169-5983(86)90014-6). This keeps the dye sharp, but slightly damps the very smallest eddies, those only a few grid points across. In VisualPDE syntax, the derivative for positive $u$ is `(S_xb2 + 2*S_x)/3`. In each simulation's equations, these terms appear as $A_u$, $A_v$ and $A_S$, which are defined (and hidden from the typeset equations) in the [**Substitutions**](/user-guide/advanced-options#substitutions) menu.
 * **Timestepping.** We use the classical Runge–Kutta scheme (RK4). The simpler forward Euler scheme is unstable for these pressure waves unless the viscosity is large.
 * **Fitting the screen.** Each device is drawn so that it fits the shape of your screen, so it will look a little smaller in very wide or tall windows.
 * **Speed.** Each simulation caps its frame rate at 60 frames per second (see [Max FPS](/user-guide/advanced-options#timestepping)), so that it runs at the same speed on displays with high refresh rates.

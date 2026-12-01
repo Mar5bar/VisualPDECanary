@@ -540,6 +540,23 @@ test("parseStringToTEX: Greek subscripts (e.g. D_alpha) typeset as a single brac
   assert.equal(m.parseStringToTEX("x_nuclear + y_12"), "x_{nuclear} + y_{12}");
 });
 
+test("parseStringToTEX: nested calls of the same function each get their own braces (regression: the inner call's indices used to be shifted by the outer call's closing brace, giving e.g. m\\in and unbalanced braces)", () => {
+  m.__setState({
+    options: { minX: "0", minY: "0", dimension: "2" },
+    listOfSpecies: ["u", "v"],
+    listOfReactions: ["UFUN", "VFUN"],
+  });
+  stubThrowError();
+  assert.equal(m.parseStringToTEX("min(a,min(b,c))"), "\\min{\\left[a,\\min{\\left(b,c\\right)}\\right]}");
+  assert.equal(
+    m.parseStringToTEX("max(min(a,min(b,c)), max(d,e))"),
+    "\\max{\\left[\\min{\\left(a,\\min{\\left[b,c\\right]}\\right)}, \\max{\\left(d,e\\right)}\\right]}",
+  );
+  assert.equal(m.parseStringToTEX("sqrt(1+sqrt(x))"), "\\sqrt{1+\\sqrt{x}}");
+  assert.equal(m.parseStringToTEX("abs(abs(x)-1)"), "\\abs{\\abs{x}-1}");
+  assert.equal(m.parseStringToTEX("min(a,b)+min(c,d)"), "\\min{\\left(a,b\\right)}+\\min{\\left(c,d\\right)}");
+});
+
 // --- migrateGlobalIntSyntax ---------------------------------------------------
 
 test("migrateGlobalIntSyntax: is a no-op when there's no old globalIntegralFun field", () => {

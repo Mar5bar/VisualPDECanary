@@ -153,6 +153,14 @@ test("appendExpressionRowsToTEX: appends one \\textstyle row per expression befo
   assert.match(out, /\\end\{aligned\}\$$/);
 });
 
+test("appendExpressionRowsToTEX: typesets && and || in expression rows as \\land and \\lor (a bare & would end the aligned column)", () => {
+  m.__setState({ options: { expressions: "f = ind(x>1 && x<2); g = ind(x<1 || x>2)" } });
+  const out = m.appendExpressionRowsToTEX("$\\begin{aligned}a &= b\\end{aligned}$");
+  assert.doesNotMatch(out, /&&|\|\|/);
+  assert.match(out, /x>1 \\,\\land\\,\s+x<2/);
+  assert.match(out, /x<1 \\,\\lor\\,\s+x>2/);
+});
+
 test("buildBCShadersForIndices: builds the dirichlet/neumann/robin GLSL blocks and edge-clamp flags for the given (0-based) species indices", () => {
   m.__setState({
     options: {

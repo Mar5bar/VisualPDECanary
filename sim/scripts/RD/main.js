@@ -8353,9 +8353,10 @@ async function VisualPDE(url) {
       );
 
       let expressionNames = getExpressionNames();
+      // No "g" flag: test() on a global regex resumes from its lastIndex, so repeated calls
+      // (one per diffusion term) would give alternating answers.
       let expressionNameRegex = new RegExp(
         "\\b(?:" + expressionNames.join("|") + ")\\b",
-        "g",
       );
       function containsExpressionName(s) {
         if (expressionNames.length == 0) return false;
@@ -8486,7 +8487,17 @@ async function VisualPDE(url) {
     const nameVals = getExpressionNameVals().filter(([, , shown]) => shown);
     if (nameVals.length === 0) return str;
     const rows = nameVals
-      .map(([name, rhs]) => "\\textstyle " + name + " &= " + rhs)
+      .map(
+        ([name, rhs]) =>
+          "\\textstyle " +
+          name +
+          " &= " +
+          // The rows are appended after the equations' own logical-operator pass (see
+          // buildEquationDisplayTeX), and a bare & would end the aligned column.
+          rhs
+            .replaceAll("&&", "\\,\\land\\, ")
+            .replaceAll("||", "\\,\\lor\\, "),
+      )
       .join("\\\\\n    ");
     return str.replace(
       /\s*\\end\{aligned\}\$\s*$/,
@@ -8616,53 +8627,43 @@ async function VisualPDE(url) {
   function replaceFunctionInTeX(str, func, withBrackets) {
     // Replace a function, like sqrt(expression), with \sqrt{expression} in str.
     // withBrackets specifies whether or not we should include brackets in between {}.
-    var newStr = str;
-    var addedChars = 0;
-    const matches = str.matchAll(new RegExp("\\b" + func + "\\b", "g"));
-    let funcInd,
-      startInd,
-      endInd,
-      subStr,
-      depth,
-      foundBracket,
-      ind,
-      offset = 0;
-    for (const match of matches) {
-      funcInd = match.index;
-      startInd = funcInd + func.length;
-      subStr = str.slice(startInd);
-      ind = 0;
-      depth = 0;
-      foundBracket = false;
+    // Matches are processed from right to left, each against the current string, so that the
+    // edits for one call never shift the indices of the calls still to be processed - in
+    // particular, nested calls of the same function (e.g. min(a,min(b,c))), where an outer
+    // call's closing bracket lies after an inner call.
+    const matches = Array.from(
+      str.matchAll(new RegExp("\\b" + func + "\\b", "g")),
+    );
+    for (let k = matches.length - 1; k >= 0; k--) {
+      const funcInd = matches[k].index;
+      const startInd = funcInd + func.length;
       // Try to find paired brackets.
-      while (
-        (ind <= subStr.length) &
-        (!foundBracket | !(foundBracket && depth == 0))
-      ) {
-        depth += ["(", "["].includes(subStr[ind]);
-        depth -= [")", "]"].includes(subStr[ind]);
-        foundBracket |= depth;
+      let ind = startInd,
+        depth = 0,
+        foundBracket = false;
+      while (ind < str.length && !(foundBracket && depth == 0)) {
+        if (["(", "["].includes(str[ind])) depth += 1;
+        if ([")", "]"].includes(str[ind])) depth -= 1;
+        foundBracket ||= depth != 0;
         ind += 1;
       }
       // If we found correctly paired brackets, replace them. Otherwise, do nothing.
       if (foundBracket && depth == 0) {
-        endInd = ind - 1 + startInd;
-        // Insert a backslash and record that we've added a character, which will shift all indices in newStr.
-        newStr = insertStrAtIndex(newStr, "\\", funcInd + offset);
-        offset += 1;
-        if (withBrackets) {
-          // Insert braces before and after brackets.
-          newStr = insertStrAtIndex(newStr, "{", startInd + offset);
-          offset += 1;
-          newStr = insertStrAtIndex(newStr, "}", endInd + 1 + offset);
-          offset += 1;
-        } else {
-          newStr = replaceStrAtIndex(newStr, "{", startInd + offset);
-          newStr = replaceStrAtIndex(newStr, "}", endInd + offset);
-        }
+        const endInd = ind - 1;
+        const inner = withBrackets
+          ? str.slice(startInd, endInd + 1)
+          : str.slice(startInd + 1, endInd);
+        str =
+          str.slice(0, funcInd) +
+          "\\" +
+          func +
+          "{" +
+          inner +
+          "}" +
+          str.slice(endInd + 1);
       }
     }
-    return newStr;
+    return str;
   }
 
   function enableImageLookupInShader(str) {

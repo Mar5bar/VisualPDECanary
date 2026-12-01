@@ -119,3 +119,36 @@ test("Max FPS: capping below the achievable frame rate slows the simulation in p
   );
   await page.close();
 });
+
+test("flow presets: equations typeset without MathJax errors, with the named terms and hidden helpers", async () => {
+  // Regressions: the bent pipe's 64 geometry helpers overflowed MathJax's buffer until hidden;
+  // nested min(...) (junction) and && (contraction) produced invalid TeX; and the u, v and p
+  // diffusion terms alternated between div(D grad) and D lap forms.
+  const page = await browser.newPage({ viewport: { width: 1400, height: 1200 } });
+  const names = [
+    "FlowBentPipe", "FlowValveChamber", "FlowYJunction", "FlowWavyChannel",
+    "FlowContraction", "FlowBuoyantPlume", "FlowValidationPoiseuille", "FlowValidationCylinder",
+  ];
+  for (const name of names) {
+    await launchAt(page, `/sim/?preset=${name}`);
+    await page.waitForTimeout(1500);
+    const { errors, tex } = await page.evaluate(() => {
+      const el = document.getElementById("typeset_equation");
+      return {
+        errors: el.querySelectorAll("mjx-merror").length,
+        tex: MathJax.startup.document.getMathItemsWithin(el).map((i) => i.math).join(),
+      };
+    });
+    assert.equal(errors, 0, `${name}: MathJax error in the typeset equations`);
+    for (const term of ["A_{u}", "A_{S}", "\\chi &=", "U_{in} &=", "\\sigma &=", "\\eta &="]) {
+      assert.ok(tex.includes(term), `${name}: typeset equations lack ${term}`);
+    }
+    assert.ok(!/\bsc &=|\bxg &=/.test(tex), `${name}: geometry helpers are typeset`);
+    assert.equal(
+      (tex.match(/\\vnabla \\cdot\\left\[\\left\(\\nu\+\\nu_\{s\} \\sigma\\right\)\\vnabla [uvp]\\right\]/g) || []).length,
+      3,
+      `${name}: the u, v and p diffusion terms aren't all in divergence form`,
+    );
+  }
+  await page.close();
+});
