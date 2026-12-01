@@ -9,7 +9,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { ensureServerRunning } from "./server.mjs";
-import { launchAt, ensureOpen, collectErrors } from "./gui-helpers.mjs";
+import { launchAt, ensureOpen, collectErrors, shownErrors } from "./gui-helpers.mjs";
 import { BASE_URL } from "./server.mjs";
 
 let browser, stopServer;
@@ -150,5 +150,22 @@ test("flow presets: equations typeset without MathJax errors, with the named ter
       `${name}: the u, v and p diffusion terms aren't all in divergence form`,
     );
   }
+  await page.close();
+});
+
+test("flow presets: every one loads without an error", async () => {
+  // Regression: FlowYJunction named a substitution du, which the shaders declare, so loading it
+  // showed "The name 'du' is already in use" (in a popup, not the console).
+  const { getListOfPresetNames } = await import("../../RD/presets.js");
+  const names = getListOfPresetNames().filter((n) => n.startsWith("Flow"));
+  assert.ok(names.length >= 10, `only found ${names.length} flow presets`);
+  const page = await browser.newPage({ viewport: { width: 1400, height: 1200 } });
+  const errors = collectErrors(page);
+  for (const name of names) {
+    await launchAt(page, `/sim/?preset=${name}`);
+    await page.waitForTimeout(1000);
+    assert.deepEqual(await shownErrors(page), [], `${name} shows an error`);
+  }
+  assert.deepEqual(errors, []);
   await page.close();
 });
