@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{{ page.title }} | VisualPDE</title>
+  <meta name="description" content="{{ page.extract }}">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicons/favicon-32x32.webp">
+  <link rel="stylesheet" href="/assets/css/catalogue.css">
+  {%- if jekyll.environment == 'production' and site.google_analytics -%}
+    {%- include google-analytics.html -%}
+  {%- endif -%}
+</head>
+<body>
+  {{ content }}
+  <script src="/assets/js/catalogue.js" defer></script>
+</body>
+</html>

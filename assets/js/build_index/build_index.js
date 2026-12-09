@@ -22,7 +22,11 @@ try {
     var content = fs.readFileSync(file, "utf8");
     var matter = fm(content);
     if (matter.attributes.hasOwnProperty("title")) {
-      if (matter.attributes?.published != false) {
+      // Unlisted pages are built by Jekyll but kept out of search, Explore and the highlights.
+      if (
+        matter.attributes?.published != false &&
+        matter.attributes?.unlisted != true
+      ) {
         const obj = matter.attributes;
         obj.body = minify(matter.body);
         const parsedPath = path.parse(file.slice(2));

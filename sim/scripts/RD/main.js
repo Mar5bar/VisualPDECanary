@@ -3250,6 +3250,7 @@ async function VisualPDE(url) {
         "Lava flow": "lavaflow",
         Midnight: "midnight",
         Pastels: "pastels",
+        Iris: "iris",
         Periwinkle: "periwinkle",
         Pride: "pride",
         "Red-green": "redGreen",

@@ -31,6 +31,7 @@ const KNOWN_MAPS = [
   "foliage",
   "water",
   "blue",
+  "iris",
   "periwinkle",
 ];
 
