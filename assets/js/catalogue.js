@@ -1,4 +1,4 @@
-// Fluid-control catalogue: each card shows a still; clicking it swaps in the live simulation.
+// Fluid-control catalogue: each simulation shows a still; clicking it swaps in the live simulation.
 // Browsers allow only a handful of WebGL contexts per page, and each simulation keeps a GPU busy,
 // so at most one simulation runs at a time: starting another (or scrolling away) stops the last.
 (function () {
@@ -34,15 +34,8 @@
         )
       : null;
 
-  document.querySelectorAll(".stage[data-preset]").forEach((stage) => {
-    stage.addEventListener("click", (ev) => {
-      if (ev.target.closest(".stop")) {
-        ev.stopPropagation();
-        stop(stage);
-        return;
-      }
-      start(stage);
-    });
+  document.querySelectorAll(".catalogue-frame[data-preset]").forEach((stage) => {
+    stage.addEventListener("click", () => start(stage));
     stage.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();

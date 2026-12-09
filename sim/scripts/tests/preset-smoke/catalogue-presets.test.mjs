@@ -58,12 +58,12 @@ test("catalogue page: unlisted, not indexed, and absent from the site's listings
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   const errors = collectErrors(page);
   await page.goto(`${BASE_URL}/engineering-catalogue/`, { waitUntil: "load" });
-  assert.equal(await page.locator(".stage[data-preset]").count(), 30);
+  assert.equal(await page.locator(".catalogue-frame[data-preset]").count(), 30);
   // Starting a second simulation stops the first: at most one live iframe.
-  await page.locator('.stage[data-preset="CatLiqVenturi"]').click();
-  await page.locator('.stage[data-preset="CatGasNozzle"]').click();
+  await page.locator('.catalogue-frame[data-preset="CatLiqVenturi"]').click();
+  await page.locator('.catalogue-frame[data-preset="CatGasNozzle"]').click();
   await page.waitForTimeout(500);
-  assert.equal(await page.locator(".stage iframe").count(), 1);
+  assert.equal(await page.locator(".catalogue-frame iframe").count(), 1);
   assert.deepEqual(errors, []);
   await page.close();
 });
