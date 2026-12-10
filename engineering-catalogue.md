@@ -42,7 +42,7 @@ Getting a fluid to go where you want it: pumping, circulating, and steering.
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-A body force in the lower leg acts as the pump. In each bend, the fast core is flung outwards and the flow separates from the inner wall, shedding eddies that mix the dye. These are the same secondary-flow and separation effects that cause losses in real pipe bends.
+A body force in the lower leg acts as the pump. In each bend, the fast core is flung outwards and the flow separates from the inner wall, shedding eddies that mix the dye. Separation and recirculation like this are a major source of losses in real pipe bends. In a real (3D) pipe, a bend also drives a secondary swirl across the pipe's cross-section (Dean vortices), which a 2D simulation cannot show.
 
 **How we checked it.** Doubling the pump force raises the circulation by a factor of 1.35 (flow ∝ F^0.43). That is close to the square-root law expected when the bends' losses, which grow as speed squared, dominate; laminar friction alone would double it.
 
@@ -72,7 +72,7 @@ The channel walls move as a travelling wave, as in a peristaltic (hose) pump or 
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-A side section through a baffled tank. The pitched-blade impeller is represented by a thin region of downward force that the liquid passes through (an 'actuator disc', a standard model in mixing simulations), so the blades are drawn but not solid. It drives the textbook axial-flow pattern: one large loop on each side of the shaft, running down the shaft, out along the base, up the walls, and back in towards the shaft, with small eddies in the corners. The top of the tank starts out dyed. After that, dye is fed in continuously just below the surface on the left-hand side only. The feed sits in a slow corner, so the dye builds up there into a bright patch before the left-hand loop draws it down and round, and some of it then crosses beneath the impeller into the right-hand loop.
+A side section through a baffled tank. The pitched-blade impeller is represented by a thin region of downward force that the liquid passes through (an 'actuator disc', a standard model in mixing simulations), so the blades are drawn but not solid. It drives the textbook axial-flow pattern: one large loop on each side of the shaft, running down the shaft, out along the base, up the walls, and back in towards the shaft, with small eddies in the corners. This is a 2D analogue of the large-scale circulation in a real tank, not a full simulation of the impeller: it leaves out the swirl round the shaft, the blades' wakes and tip vortices, and the detailed flow round the baffles. The top of the tank starts out dyed. After that, dye is fed in continuously just below the surface on the left-hand side only. The feed sits in a slow corner, so the dye builds up there into a bright patch before the left-hand loop draws it down and round, and some of it then crosses beneath the impeller into the right-hand loop.
 
 **How we checked it.** Qualitative: the time-averaged flow forms a single loop on each side of the shaft (a ring round the shaft in 3D), the circulation pattern of a down-pumping axial impeller. Baffles (which stop the liquid simply swirling) are implied by the 2D section.
 
@@ -106,9 +106,9 @@ The jet entrains the air between itself and the surface, dropping the pressure t
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-Air warmed by the radiator rises (Boussinesq buoyancy), spreads along the ceiling, cools at the window, and sinks. The colour shows temperature. This is the natural-ventilation and convective-loop behaviour that sets comfort in real rooms.
+Air warmed by the radiator rises (Boussinesq buoyancy), spreads along the ceiling, cools at the window, and sinks. The colour shows temperature. The room is sealed, so no air enters or leaves: this is natural convection, the buoyancy-driven circulation that helps set comfort in real rooms.
 
-**How we checked it.** Qualitative: rising plume over the heater, cold downdraught at the window, and a closed circulation, as in natural-ventilation studies.
+**How we checked it.** Qualitative: rising plume over the heater, cold downdraught at the window, and a closed circulation, as described in studies of buoyancy-driven flow in rooms.
 
 **Further reading:** [Linden (1999), The fluid mechanics of natural ventilation](https://doi.org/10.1146/annurev.fluid.31.1.201).
 
@@ -174,9 +174,9 @@ Mass conservation forces the flow to speed up in the throat, and Bernoulli's pri
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-A widening channel slows the flow and raises its pressure. The near-wall fluid has little momentum to push against that rise, so beyond a few degrees of wall angle it separates: the diffuser 'stalls'. Try the angle slider to cross the classic regimes of Kline and co-workers.
+A widening channel slows the flow and raises its pressure. The near-wall fluid has little momentum to push against that rise, so if the walls open out too quickly it separates: the diffuser 'stalls'. When this happens depends on the wall angle, but also on the diffuser's length and area ratio, the Reynolds number, and the state of the incoming boundary layer. Try the angle slider to see this diffuser move through the classic regimes of Kline and co-workers.
 
-**How we checked it.** Reversed flow (time-averaged) goes from none at a 6° included angle, to up to 15% of the width at 20°, to a third of the width at 40°. That is the progression from unstalled to transitory to fully stalled flow in the classic diffuser maps.
+**How we checked it.** Reversed flow (time-averaged) goes from none at a 6° included angle, to up to 15% of the width at 20°, to a third of the width at 40°. That is the progression from unstalled to transitory to fully stalled flow in the classic diffuser maps. These angles apply to this particular diffuser and flow, not to diffusers in general.
 
 **Further reading:** [Kline, Abbott & Fox (1959), Optimum design of straight-walled diffusers](https://doi.org/10.1115/1.4008462).
 
@@ -295,7 +295,7 @@ A positive-displacement pump delivers flow in half-sine pulses. The accumulator'
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-When the disc fails, a shock races out of the vent and spreads as a blast wave, followed by the gas jet with its starting vortex. After three time units the vent is closed and the vessel recharged, and the disc bursts again every six time units. The image shows density gradients, the quantity that schlieren and shadowgraph photography reveal. A weak shock is a sharp compression travelling slightly faster than sound.
+When the disc fails, a shock races out of the vent and spreads as a blast wave, followed by the gas jet with its starting vortex. After three time units the vent is closed and the vessel recharged, and the disc bursts again every six time units. The image shows the size of the density gradient, giving a schlieren-style picture. (Shadowgraphs, by contrast, respond roughly to how the gradient itself changes in space.) A weak shock is a sharp compression travelling slightly faster than sound.
 
 **How we checked it.** The leading front travels at 1.09 times the sound speed. The pressure jump behind it implies 1.11 from the Rankine–Hugoniot shock relations (2% apart). The gas model itself reproduces the exact shock-tube (Riemann) solution to 0.1%.
 
@@ -325,7 +325,7 @@ A piston compresses gas in a closed cylinder, as in a compressor or engine. The 
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-The vessel is charged to a higher pressure, then the outlet valve opens. A starting vortex leads the jet out, and the vessel pressure decays roughly exponentially. The gas left inside expands as it vents, so it cools (blowdown cooling), which is why vented cylinders frost up. The valve closes after five time units and the vessel is recharged, so the cycle repeats every eight time units.
+The vessel is charged to a higher pressure, then the outlet valve opens. A starting vortex leads the jet out, and the vessel pressure falls as the gas escapes. The gas left inside expands as it vents, so it cools (blowdown cooling), which is why vented cylinders frost up. The valve closes after five time units and the vessel is recharged, so the cycle repeats every eight time units.
 
 **How we checked it.** The gas left in the vessel expands isentropically as it vents: log p against log ρ has slope 1.4005 (γ = 1.4). It ends about 15% colder than it started.
 
@@ -363,9 +363,9 @@ A side jet enters the main flow, is bent downstream by it, and sheds vortices fr
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-Short pulses from a slot roll up into vortex pairs (the 2D version of vortex rings) that travel on under their own power. Longer pulses cannot all fit into the vortex, which pinches off and leaves a trailing jet behind: try the pulse-length slider. In 3D the same pinch-off happens for strokes longer than about four diameters.
+Short pulses from a slot roll up into vortex pairs (the 2D version of vortex rings) that travel on under their own power. Longer pulses cannot all fit into the vortex, which pinches off and leaves a trailing jet behind: try the pulse-length slider. For comparison, axisymmetric vortex rings in 3D pinch off for strokes longer than about four diameters (the 'formation number'). Planar vortex pairs like these pinch off differently, so that number isn't a prediction for this simulation.
 
-**How we checked it.** Qualitative: clean vortex pairs for short strokes and pinch-off with a trailing jet for long ones, as in the experiments of Gharib, Rambod & Shariff (1998).
+**How we checked it.** Qualitative: clean vortex pairs for short strokes and pinch-off with a trailing jet for long ones, the same qualitative behaviour that Gharib, Rambod & Shariff (1998) found for 3D vortex rings.
 
 **Further reading:** [Gharib, Rambod & Shariff (1998)](https://doi.org/10.1017/S0022112097008410).
 
@@ -397,9 +397,9 @@ Liquid flows along the header and leaves through four outlets. How evenly it spl
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-A slot jet hits a plate about six slot widths away, within its 'potential core', so it arrives at nearly full speed. It stops at the stagnation point, where the pressure peaks, then turns into two wall jets that roll up vortices as they go. Air knives use this to blow liquid off products. The box is closed at the top, as with a confined jet, and after the first few seconds the jet starts to flap, so that the point where it strikes wanders from side to side. Confined slot jets do this above a Reynolds number of about 600 (here it's about 1400).
+A slot jet hits a plate about six slot widths away, within its 'potential core', so it arrives at nearly full speed. It stops at the stagnation point, where the pressure peaks, then turns into two wall jets that roll up vortices as they go. Air knives use this to blow liquid off products. The box is closed at the top, as with a confined jet, and after the first few seconds the jet starts to flap, so that the point where it strikes wanders from side to side. In one well-studied confined slot jet, this began at a Reynolds number of about 600; the exact value depends on the geometry (here the Reynolds number is about 1400).
 
-**How we checked it.** The stagnation pressure on the plate is 0.89 of the jet's dynamic pressure at the nozzle, as expected for a plate within the jet's potential core (it would be 1 for a perfectly undisturbed core). The flapping matches Chiriac & Ortega (2002), whose confined slot jet became unsteady between Re = 585 and 610, with the jet buckling into a side-to-side flapping mode.
+**How we checked it.** The stagnation pressure on the plate is 0.89 of the jet's dynamic pressure at the nozzle, as expected for a plate within the jet's potential core (it would be 1 for a perfectly undisturbed core). The flapping is the same kind of instability seen by Chiriac & Ortega (2002), whose confined slot jet became unsteady between Re = 585 and 610 (for their geometry), buckling into a side-to-side flapping mode.
 
 **Further reading:** [Zuckerman & Lior (2006), Jet impingement heat transfer](https://doi.org/10.1016/S0065-2717(06)39006-5); [Chiriac & Ortega (2002), Unsteady flow in a confined slot jet](https://doi.org/10.1016/S0017-9310(01)00224-1).
 
@@ -427,7 +427,7 @@ A diaphragm at the bottom of a cavity oscillates, so air is alternately pushed o
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-An air-assisted fan spray in section. We treat the droplets as fine enough to follow the air (small Stokes number), settling slowly relative to it and adding weight to the mixture. Such fine sprays behave like a jet of heavy air: the fan leaves the nozzle at its set angle, but the air it entrains soon pulls it into a narrow column. Large drops would carry on in straight lines and keep the fan open. The streaks come from the uneven break-up at the nozzle, and the spray is briefly switched off every four time units, so each restart rolls up a mushroom-shaped starting vortex.
+A simplified model of an air-assisted fan spray, valid for fine droplets only. We treat the droplets as fine enough to follow the air (small Stokes number), settling slowly relative to it and adding weight to the mixture. Such fine sprays behave like a jet of heavy air: the fan leaves the nozzle at its set angle, but the air it entrains soon pulls it into a narrow column. Large drops would carry on in straight lines and keep the fan open. We don't simulate break-up at the nozzle, or follow individual droplets of different sizes. Instead, the streaks come from making the droplet concentration at the nozzle vary unevenly, to mimic uneven break-up. The spray is briefly switched off every four time units, so each restart rolls up a mushroom-shaped starting vortex.
 
 **How we checked it.** Qualitative and approximate: valid for fine droplets only, which follow the air like a single-phase jet. Large drops, which fly ballistically and hold the fan angle, need a separate droplet model.
 
@@ -516,7 +516,7 @@ We track the temperature, the water vapour, and the fog (tiny droplets of liquid
 
 Air touching the hot cylinder warms, becomes buoyant, and rises as a thin boundary layer that leaves the top as a plume. Real rooms are never perfectly still, so a weak, slowly oscillating draught (slider) makes the plume sway.
 
-**How we checked it.** The Nusselt number (with the draught off) is 0.66 of the Churchill–Chu correlation, rising to 0.76 on a grid twice as fine. The plume's shape is right, but the thin thermal boundary layer is under-resolved, so heat transfer is underestimated.
+**How we checked it.** The Nusselt number (with the draught off) is 0.66 of the Churchill–Chu correlation, rising to 0.76 on a grid twice as fine. The plume and the natural-convection flow are reproduced qualitatively, but the thin thermal boundary layer is under-resolved, so the heat transfer is underestimated and not converged on this grid.
 
 **Further reading:** [Churchill & Chu (1975)](https://doi.org/10.1016/0017-9310(75)90222-7).
 
@@ -540,7 +540,7 @@ Each component dissipates the same power, conducts it to its surface, and loses 
 
 # How the simulations work
 
-All of the simulations are 2D, so they show a slice through each device. We're aiming to capture the right behaviour, and the right trends as you change the parameters, rather than to produce precise engineering values. Where we've had to scale a property so that an effect fits on the screen, we say so.
+All of the simulations are 2D. For devices that are essentially planar, they can be read directly as a section through the flow. For devices that are inherently 3D, they are simplified 2D analogues, designed to reproduce the dominant mechanism or the qualitative trend. We're aiming to capture the right behaviour, and the right trends as you change the parameters, rather than to produce precise engineering values. Where we've had to scale a property so that an effect fits on the screen, we say so.
 
 * **Liquids, and gases at low speeds,** obey the incompressible Navier–Stokes equations. As in our [flows in pipes and devices](/fluids/engineering_flows), we solve these in an 'entropically damped' form [(Clausen, 2013)](https://doi.org/10.1103/PhysRevE.87.013309), in which pressure travels as fast waves. For water hammer and the accumulator, these waves are the physics: their speed is the (scaled-down) speed of sound in the liquid.
 * **Walls and moving parts** are regions of very high resistance, known as Brinkman penalisation [(Angot, Bruneau & Fabrie, 1999)](https://doi.org/10.1007/s002110050401). Valves, pistons, and pumps move by giving these regions a velocity.
