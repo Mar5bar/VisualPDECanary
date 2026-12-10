@@ -48,7 +48,7 @@ A body force in the lower leg acts as the pump. In each bend, the fast core is f
 
 **Further reading:** [Berger, Talbot & Yao (1983), Flow in curved pipes](https://doi.org/10.1146/annurev.fl.15.010183.002333); Idelchik, Handbook of Hydraulic Resistance (1994).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqLoop) and change the pump force F, viscosity ν, and dye fading λ in the **Parameters** menu. **Porting to the flow-language simulator:** needs a body-force pump region.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqLoop) and change the pump force F, viscosity ν, and dye fading λ in the **Parameters** menu.
 
 ### Peristaltic pumping {#catliqperistaltic}
 
@@ -63,7 +63,7 @@ The channel walls move as a travelling wave, as in a peristaltic (hose) pump or 
 
 **Further reading:** [Shapiro, Jaffrin & Weinberg (1969)](https://doi.org/10.1017/S0022112069000899).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqPeristaltic) and change the wave speed, squeeze amplitude, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs moving walls.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqPeristaltic) and change the wave speed, squeeze amplitude, and viscosity in the **Parameters** menu.
 
 ### Stirred tank with an axial impeller {#catliqstirredtank}
 
@@ -72,13 +72,13 @@ The channel walls move as a travelling wave, as in a peristaltic (hose) pump or 
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-A side section through a baffled tank. The pitched-blade impeller is represented by a thin region of downward force that the liquid passes through (an 'actuator disc', a standard model in mixing simulations), so the blades are drawn but not solid. It drives the textbook axial-flow pattern: one large loop on each side of the shaft, running down the shaft, out along the base, up the walls, and back in towards the shaft, with small eddies in the corners. Dye fed at the surface is drawn into the loops and mixed.
+A side section through a baffled tank. The pitched-blade impeller is represented by a thin region of downward force that the liquid passes through (an 'actuator disc', a standard model in mixing simulations), so the blades are drawn but not solid. It drives the textbook axial-flow pattern: one large loop on each side of the shaft, running down the shaft, out along the base, up the walls, and back in towards the shaft, with small eddies in the corners. The top of the tank starts out dyed. After that, dye is fed in continuously just below the surface on the left-hand side only. The feed sits in a slow corner, so the dye builds up there into a bright patch before the left-hand loop draws it down and round, and some of it then crosses beneath the impeller into the right-hand loop.
 
 **How we checked it.** Qualitative: the time-averaged flow forms a single loop on each side of the shaft (a ring round the shaft in 3D), the circulation pattern of a down-pumping axial impeller. Baffles (which stop the liquid simply swirling) are implied by the 2D section.
 
 **Further reading:** [Paul, Atiemo-Obeng & Kresta, Handbook of Industrial Mixing (2004)](https://doi.org/10.1002/0471451452).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqStirredTank) and change the impeller force F, feed position, viscosity, and dye fading in the **Parameters** menu. **Porting to the flow-language simulator:** needs a body-force impeller region.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqStirredTank) and change the impeller force F, the feed's distance from the shaft, viscosity, and dye fading in the **Parameters** menu.
 
 ## Gases
 
@@ -97,7 +97,7 @@ The jet entrains the air between itself and the surface, dropping the pressure t
 
 **Further reading:** Newman (1961), The deflexion of plane jets by adjacent boundaries; [Coandă effect (Wikipedia)](https://en.wikipedia.org/wiki/Coand%C4%83_effect).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasCoanda) and change the jet speed U, viscosity, and dye fading in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasCoanda) and change the jet speed U, viscosity, and dye fading in the **Parameters** menu.
 
 ### Convection loop in a heated room {#catgasroomconvection}
 
@@ -112,7 +112,7 @@ Air warmed by the radiator rises (Boussinesq buoyancy), spreads along the ceilin
 
 **Further reading:** [Linden (1999), The fluid mechanics of natural ventilation](https://doi.org/10.1146/annurev.fluid.31.1.201).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasRoomConvection) and change the buoyancy β and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs heated and cooled regions (temperature).
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasRoomConvection) and change the buoyancy β and viscosity in the **Parameters** menu.
 
 ### Air turning a duct corner {#catgasturningvanes}
 
@@ -127,7 +127,7 @@ Without vanes the flow separates from the inner corner and a large recirculation
 
 **Further reading:** Idelchik, Handbook of Hydraulic Resistance (1994).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasTurningVanes) and change the vanes on/off, air speed U, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasTurningVanes) and change the vanes on/off, air speed U, and viscosity in the **Parameters** menu.
 
 # Flow control
 
@@ -150,7 +150,7 @@ The valve disc rotates between open and nearly shut. As it closes, two jets sque
 
 **Further reading:** Idelchik, Handbook of Hydraulic Resistance (1994); [Butterfly valve (Wikipedia)](https://en.wikipedia.org/wiki/Butterfly_valve).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqButterfly) and change the driving pressure, maximum angle, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs moving walls (rotating disc).
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqButterfly) and change the driving pressure, maximum angle, and viscosity in the **Parameters** menu.
 
 ### Acceleration through a Venturi {#catliqventuri}
 
@@ -165,7 +165,7 @@ Mass conservation forces the flow to speed up in the throat, and Bernoulli's pri
 
 **Further reading:** [Venturi effect (Wikipedia)](https://en.wikipedia.org/wiki/Venturi_effect); ISO 5167-4 (Venturi tubes).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqVenturi) and change the flow speed U, viscosity, and dye fading in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqVenturi) and change the flow speed U, viscosity, and dye fading in the **Parameters** menu.
 
 ### Slowing down in a diffuser {#catliqdiffuser}
 
@@ -180,7 +180,7 @@ A widening channel slows the flow and raises its pressure. The near-wall fluid h
 
 **Further reading:** [Kline, Abbott & Fox (1959), Optimum design of straight-walled diffusers](https://doi.org/10.1115/1.4008462).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqDiffuser) and change the wall angle θ, flow speed, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqDiffuser) and change the wall angle θ, flow speed, and viscosity in the **Parameters** menu.
 
 ## Gases
 
@@ -199,7 +199,7 @@ This uses our compressible gas model. As the gas speeds up its pressure, density
 
 **Further reading:** [NASA Glenn: isentropic flow](https://www.grc.nasa.gov/www/k-12/airplane/isentrop.html); Anderson, Modern Compressible Flow (2003).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasNozzle) and change the pressure ratio PR and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs a compressible solver.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasNozzle) and change the pressure ratio PR and viscosity in the **Parameters** menu.
 
 ### A free jet slowing and spreading {#catgasfreejet}
 
@@ -214,7 +214,7 @@ Shear at the jet's edges rolls up into vortices that pull in surrounding air. Th
 
 **Further reading:** Pope, Turbulent Flows (2000), chapter 5 (the plane jet).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasFreeJet) and change the jet speed U, viscosity, and dye fading in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasFreeJet) and change the jet speed U, viscosity, and dye fading in the **Parameters** menu.
 
 ### Air flow set by an opposed-blade damper {#catgasdamper}
 
@@ -229,7 +229,7 @@ Opposed-blade dampers turn neighbouring blades in opposite directions, so the ai
 
 **Further reading:** Idelchik, Handbook of Hydraulic Resistance (1994); [Damper (flow) (Wikipedia)](https://en.wikipedia.org/wiki/Damper_(flow)).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasDamper) and change the driving pressure, maximum angle, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs moving walls (rotating blades).
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasDamper) and change the driving pressure, maximum angle, and viscosity in the **Parameters** menu.
 
 # Pressure control
 
@@ -252,7 +252,7 @@ The valve near the outlet shuts in a fraction of the wave travel time. The liqui
 
 **Further reading:** [Ghidaoui et al. (2005), A review of water hammer theory and practice](https://doi.org/10.1115/1.1828050); Wylie & Streeter, Fluid Transients in Systems (1993).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqWaterHammer) and change the driving pressure, wave speed c, and closing time in the **Parameters** menu. **Porting to the flow-language simulator:** needs a slightly compressible (acoustic) solver.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqWaterHammer) and change the driving pressure, wave speed c, and closing time in the **Parameters** menu.
 
 ### Pressure drop across an orifice plate {#catliqorifice}
 
@@ -267,7 +267,7 @@ The flow cannot turn the sharp edge, so the jet keeps contracting after the hole
 
 **Further reading:** ISO 5167-2 (orifice plates); Batchelor, An Introduction to Fluid Dynamics (1967), free-streamline theory.
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqOrifice) and change the flow speed U, hole size d, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqOrifice) and change the flow speed U, hole size d, and viscosity in the **Parameters** menu.
 
 ### Smoothing pump pulses with an accumulator {#catliqaccumulator}
 
@@ -282,7 +282,7 @@ A positive-displacement pump delivers flow in half-sine pulses. The accumulator'
 
 **Further reading:** Wylie & Streeter, Fluid Transients in Systems (1993); [Hydraulic accumulator (Wikipedia)](https://en.wikipedia.org/wiki/Hydraulic_accumulator).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqAccumulator) and change the cushion stiffness cg, pump speed U and period T, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs a slightly compressible (acoustic) solver.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqAccumulator) and change the cushion stiffness cg, pump speed U and period T, and viscosity in the **Parameters** menu.
 
 ## Gases
 
@@ -301,7 +301,7 @@ When the disc fails, a shock races out of the vent and spreads as a blast wave, 
 
 **Further reading:** [Sod (1978), shock-tube test problems](https://doi.org/10.1016/0021-9991(78)90023-2); [Toro, Riemann Solvers and Numerical Methods for Fluid Dynamics (2009)](https://doi.org/10.1007/b79761).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasBurstDisc) and change the burst pressure PR in the **Parameters** menu. **Porting to the flow-language simulator:** needs a compressible solver.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasBurstDisc) and change the burst pressure PR in the **Parameters** menu.
 
 ### Compressing gas with a piston {#catgaspiston}
 
@@ -316,7 +316,7 @@ A piston compresses gas in a closed cylinder, as in a compressor or engine. The 
 
 **Further reading:** Heywood, Internal Combustion Engine Fundamentals (1988); [NASA Glenn: isentropic flow](https://www.grc.nasa.gov/www/k-12/airplane/isentrop.html).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasPiston) and change the stroke period T and stroke length in the **Parameters** menu. **Porting to the flow-language simulator:** needs a compressible solver and moving walls.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasPiston) and change the stroke period T and stroke length in the **Parameters** menu.
 
 ### Venting a pressure vessel {#catgasblowdown}
 
@@ -331,7 +331,7 @@ The vessel is charged to a higher pressure, then the outlet valve opens. A start
 
 **Further reading:** Anderson, Modern Compressible Flow (2003); [Adiabatic process (Wikipedia)](https://en.wikipedia.org/wiki/Adiabatic_process).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasBlowdown) and change the charge pressure PR, valve opening time, and outlet width in the **Parameters** menu. **Porting to the flow-language simulator:** needs a compressible solver.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasBlowdown) and change the charge pressure PR, valve opening time, and outlet width in the **Parameters** menu.
 
 # Fluid delivery
 
@@ -354,7 +354,7 @@ A side jet enters the main flow, is bent downstream by it, and sheds vortices fr
 
 **Further reading:** [Mahesh (2013), The interaction of jets with crossflow](https://doi.org/10.1146/annurev-fluid-120710-101115).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqJetCrossflow) and change the speed ratio R, pipe speed U, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs a second inlet.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqJetCrossflow) and change the speed ratio R, pipe speed U, and viscosity in the **Parameters** menu.
 
 ### Dosing pulses that roll into vortices {#catliqvortexdose}
 
@@ -369,7 +369,7 @@ Short pulses from a slot roll up into vortex pairs (the 2D version of vortex rin
 
 **Further reading:** [Gharib, Rambod & Shariff (1998)](https://doi.org/10.1017/S0022112097008410).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqVortexDose) and change the pulse length Tp, period T, speed U, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs a time-varying inflow.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqVortexDose) and change the pulse length Tp, period T, speed U, and viscosity in the **Parameters** menu.
 
 ### Dispensing through a manifold {#catliqmanifold}
 
@@ -384,7 +384,7 @@ Liquid flows along the header and leaves through four outlets. How evenly it spl
 
 **Further reading:** [Acrivos, Babcock & Pigford (1959), Flow distributions in manifolds](https://doi.org/10.1016/0009-2509(59)80030-0).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqManifold) and change the flow speed U, outlet width, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqManifold) and change the flow speed U, outlet width, and viscosity in the **Parameters** menu.
 
 ## Gases
 
@@ -403,7 +403,7 @@ A slot jet hits a plate about six slot widths away, within its 'potential core',
 
 **Further reading:** [Zuckerman & Lior (2006), Jet impingement heat transfer](https://doi.org/10.1016/S0065-2717(06)39006-5); [Chiriac & Ortega (2002), Unsteady flow in a confined slot jet](https://doi.org/10.1016/S0017-9310(01)00224-1).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasImpinging) and change the jet speed U, viscosity, and dye fading in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasImpinging) and change the jet speed U, viscosity, and dye fading in the **Parameters** menu.
 
 ### Synthetic jet (puffs of air) {#catgassyntheticjet}
 
@@ -418,7 +418,7 @@ A diaphragm at the bottom of a cavity oscillates, so air is alternately pushed o
 
 **Further reading:** [Glezer & Amitai (2002), Synthetic jets](https://doi.org/10.1146/annurev.fluid.34.090501.094913); [Holman et al. (2005), Formation criterion for synthetic jets](https://doi.org/10.2514/1.12033).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasSyntheticJet) and change the diaphragm speed Vd, period T, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs an oscillating inflow.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasSyntheticJet) and change the diaphragm speed Vd, period T, and viscosity in the **Parameters** menu.
 
 ### Fan spray with settling droplets {#catgasspray}
 
@@ -433,7 +433,7 @@ An air-assisted fan spray in section. We treat the droplets as fine enough to fo
 
 **Further reading:** Lefebvre & McDonell, Atomization and Sprays (2017).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasSpray) and change the spray speed U, fan angle, settling speed, and pulse length in the **Parameters** menu. **Porting to the flow-language simulator:** needs a settling (drift) term for the dye.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasSpray) and change the spray speed U, fan angle, settling speed, and pulse length in the **Parameters** menu.
 
 # Thermal management
 
@@ -456,7 +456,7 @@ Seven pins are held at a fixed hot temperature (as in a cold plate). Coolant flo
 
 **Further reading:** Žukauskas (1972), Heat transfer from tubes in crossflow; Bergman, Lavine, Incropera & DeWitt, Fundamentals of Heat and Mass Transfer.
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqPinFins) and change the flow speed U and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs heated bodies (temperature).
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqPinFins) and change the flow speed U and viscosity in the **Parameters** menu.
 
 ### Counterflow heat exchanger {#catliqheatexchanger}
 
@@ -471,7 +471,7 @@ Hot liquid runs left to right and cold liquid right to left, separated by a cond
 
 **Further reading:** Bergman, Lavine, Incropera & DeWitt, Fundamentals of Heat and Mass Transfer; [NTU method (Wikipedia)](https://en.wikipedia.org/wiki/NTU_method).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqHeatExchanger) and change the flow speed U, conductivity κ, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs conduction through solid walls.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqHeatExchanger) and change the flow speed U, conductivity κ, and viscosity in the **Parameters** menu.
 
 ### Immersion cooling of hot chips {#catliqimmersion}
 
@@ -486,7 +486,7 @@ Three components sit at the bottom of a tank, held hot. Warm liquid rises from e
 
 **Further reading:** Bergman, Lavine, Incropera & DeWitt, Fundamentals of Heat and Mass Transfer; [Immersion cooling (Wikipedia)](https://en.wikipedia.org/wiki/Immersion_cooling).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqImmersion) and change the buoyancy β and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs heated and cooled regions (temperature).
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatLiqImmersion) and change the buoyancy β and viscosity in the **Parameters** menu.
 
 ## Gases
 
@@ -505,7 +505,7 @@ We track the temperature, the water vapour, and the fog (tiny droplets of liquid
 
 **Further reading:** Bohren, Clouds in a Glass of Beer (1987); Bohren & Albrecht, Atmospheric Thermodynamics (1998).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasSteam) and change the vent speed V, ambient humidity, buoyancy, and condensation rate k_c in the **Parameters** menu. A faster condensation rate shrinks the clear gap. **Porting to the flow-language simulator:** needs vapour and fog fields and a saturation threshold.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasSteam) and change the vent speed V, ambient humidity, buoyancy, and condensation rate k_c in the **Parameters** menu. A faster condensation rate shrinks the clear gap.
 
 ### Plume from a hot cylinder {#catgasheatedcylinder}
 
@@ -520,7 +520,7 @@ Air touching the hot cylinder warms, becomes buoyant, and rises as a thin bounda
 
 **Further reading:** [Churchill & Chu (1975)](https://doi.org/10.1016/0017-9310(75)90222-7).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasHeatedCylinder) and change the buoyancy β, draught strength, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs a heated body (temperature).
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasHeatedCylinder) and change the buoyancy β, draught strength, and viscosity in the **Parameters** menu.
 
 ### Fan cooling of hot components {#catgaselectronics}
 
@@ -535,7 +535,7 @@ Each component dissipates the same power, conducts it to its surface, and loses 
 
 **Further reading:** Bergman, Lavine, Incropera & DeWitt, Fundamentals of Heat and Mass Transfer.
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasElectronics) and change the air speed U, power Q, and viscosity in the **Parameters** menu. **Porting to the flow-language simulator:** needs conducting, heat-generating solids.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasElectronics) and change the air speed U, power Q, and viscosity in the **Parameters** menu.
 
 
 # How the simulations work
