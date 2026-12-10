@@ -22,9 +22,9 @@ Here are the examples that we think are the most visually striking in each categ
 | | Liquid | Gas |
 | --- | --- | --- |
 | Fluid movement | [Pumped circulation loop](#catliqloop) <br> Continuous, readable motion round a circuit, with eddies at every bend. | [Coandă jet on a curved surface](#catgascoanda) <br> A striking, counter-intuitive 'steering' of air, with a clear physical explanation. |
-| Flow control | [Throttling with a butterfly valve](#catliqbutterfly) <br> Shows control directly: a real valve throttling the flow as it turns. | [Gas accelerating through a nozzle](#catgasnozzle) <br> Gas visibly thins out as it accelerates, which only a compressible model can show. |
+| Flow control | [Throttling with a butterfly valve](#catliqbutterfly) <br> Shows control directly: a real valve throttling the flow as it turns. | [Gas accelerating through a nozzle](#catgasnozzle) <br> In the Density view, the gas visibly thins out as it accelerates, which only a compressible model can show. |
 | Pressure control | [Water hammer from a fast-closing valve](#catliqwaterhammer) <br> A dramatic, well-known effect with an exact law behind it. | [Pressure pulse from a bursting disc](#catgasburstdisc) <br> Shock and vortex in a schlieren-style image: the most cinematic of the set. |
-| Fluid delivery | [Dosing into a pipeline (jet in crossflow)](#catliqjetcrossflow) <br> Dosing into a line, with the injected stream visibly folded in. | [Air knife: an impinging jet](#catgasimpinging) <br> A clean, symmetric strike-and-spread with rolling wall vortices. |
+| Fluid delivery | [Dosing into a pipeline (jet in crossflow)](#catliqjetcrossflow) <br> Dosing into a line, with the injected stream visibly folded in. | [Air knife: an impinging jet](#catgasimpinging) <br> A clean strike-and-spread with rolling wall vortices, until the jet starts to flap. |
 | Thermal management | [Cooling a hot pin-fin array](#catliqpinfins) <br> Glowing wakes make the movement of heat obvious at a glance. | [Steam rising and condensing into a visible plume](#catgassteam) <br> Visible condensation, with the clear gap above the vent that real steam shows. |
 
 # Fluid movement
@@ -72,9 +72,9 @@ The channel walls move as a travelling wave, as in a peristaltic (hose) pump or 
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-A side section through a baffled tank. The pitched-blade impeller is represented by a thin region of downward force (an 'actuator disc', a standard model in mixing simulations). It drives the textbook axial-flow pattern: down the shaft, out along the base, and up the walls. Dye fed at the surface is drawn into the loops and mixed.
+A side section through a baffled tank. The pitched-blade impeller is represented by a thin region of downward force that the liquid passes through (an 'actuator disc', a standard model in mixing simulations), so the blades are drawn but not solid. It drives the textbook axial-flow pattern: one large loop on each side of the shaft, running down the shaft, out along the base, up the walls, and back in towards the shaft, with small eddies in the corners. Dye fed at the surface is drawn into the loops and mixed.
 
-**How we checked it.** Qualitative: reproduces the two-loop circulation pattern of a down-pumping axial impeller. Baffles (which stop the liquid simply swirling) are implied by the 2D section.
+**How we checked it.** Qualitative: the time-averaged flow forms a single loop on each side of the shaft (a ring round the shaft in 3D), the circulation pattern of a down-pumping axial impeller. Baffles (which stop the liquid simply swirling) are implied by the 2D section.
 
 **Further reading:** [Paul, Atiemo-Obeng & Kresta, Handbook of Industrial Mixing (2004)](https://doi.org/10.1002/0471451452).
 
@@ -159,7 +159,7 @@ The valve disc rotates between open and nearly shut. As it closes, two jets sque
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-Mass conservation forces the flow to speed up in the throat, and Bernoulli's principle trades pressure for speed. The gentle diffuser afterwards recovers much of the pressure. This is the basis of Venturi flow meters.
+Mass conservation forces the flow to speed up in the throat, and Bernoulli's principle trades pressure for speed. The diffuser afterwards recovers much of the pressure, although at this Reynolds number its shear layers still roll up into small eddies. This is the basis of Venturi flow meters.
 
 **How we checked it.** Centreline pressure drop to the throat is within 0.3% of Bernoulli's prediction from the measured speeds (1.4% on a grid twice as fine), and the flow rate is conserved to 0.2%. The diffuser recovers about 60% of the drop.
 
@@ -208,11 +208,11 @@ This uses our compressible gas model. As the gas speeds up its pressure, density
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-Shear at the jet's edges rolls up into vortices that pull in surrounding air. The jet's momentum is shared with ever more fluid, so its centreline speed falls and it widens. Further downstream, a 2D jet starts to flap from side to side.
+Shear at the jet's edges rolls up into vortices that pull in surrounding air. The jet's momentum is shared with ever more fluid, so its centreline speed falls and it widens. Within about ten slot widths, the jet starts to flap from side to side, which spreads it much faster. A 2D jet sheds large, slow eddies that would linger and push it off course, so layers at the top and bottom of the box absorb them, standing in for the open surroundings of a real jet.
 
-**How we checked it.** Near the nozzle (5 to 12 slot widths) the centreline speed falls as x^−0.29, close to the x^−1/3 of the laminar Bickley jet. Further on, the jet becomes unstable and flaps, sharing its momentum over a much wider region.
+**How we checked it.** From 10 to 25 slot widths, the time-averaged centreline speed falls as x^−0.53, close to the x^−1/2 of a turbulent plane jet, with the flapping doing the mixing that turbulence does in a real jet. Over the same range, its time-averaged width grows by about a quarter, slower than the linear spreading of a fully turbulent jet. Closer to the nozzle, the speed falls faster still, as the flapping sets in.
 
-**Further reading:** Pope, Turbulent Flows (2000); Bickley (1937), laminar plane jet.
+**Further reading:** Pope, Turbulent Flows (2000), chapter 5 (the plane jet).
 
 **Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasFreeJet) and change the jet speed U, viscosity, and dye fading in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
 
@@ -246,7 +246,7 @@ Building, storing, and releasing pressure, and the waves that carry it.
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-The valve near the outlet shuts in a fraction of the wave travel time. The liquid's momentum is converted into a pressure surge, which travels upstream, reflects at the reservoir, and rings back and forth. The wave speed c is scaled down so that you can watch it.
+The valve near the outlet shuts in a fraction of the wave travel time. The liquid's momentum is converted into a pressure surge, which travels upstream, reflects at the reservoir, and rings back and forth. The colour brightens with the pressure, and the wave speed c is scaled down so that you can watch it. The cycle repeats every 12 time units: the valve first shuts at t = 6, stays shut for three time units, then reopens and the flow builds up again.
 
 **How we checked it.** The surge at the valve is 1.75 (in the model's units), against the Joukowsky value ρcΔu = 1.78 (2%). The wave runs upstream at about c − U and returns after the round-trip time 2L/c, as in classical water-hammer theory.
 
@@ -276,7 +276,7 @@ The flow cannot turn the sharp edge, so the jet keeps contracting after the hole
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-A positive-displacement pump delivers flow in half-sine pulses. The accumulator's gas cushion (the dark upper region, modelled as a very compressible zone) stores liquid when the pressure rises and releases it as it falls. Together with the inertia of the downstream line it forms a low-pass filter. Brightness shows local speed: the upstream pipe flashes, the downstream glows steadily.
+A positive-displacement pump delivers flow in half-sine pulses. The accumulator's gas cushion (the faintly shaded upper region, modelled as a very compressible zone) stores liquid when the pressure rises and releases it as it falls. Together with the inertia of the downstream line it forms a low-pass filter. Brightness shows local speed: the upstream pipe flashes, the downstream glows steadily.
 
 **How we checked it.** With the soft cushion, the pulsation reaching the outlet falls to 23% (RMS) of that from the pump, and the mean flow is conserved to 2%. With a stiff cushion (cg = 12, so effectively no accumulator), the line's own acoustics amplify the pulsation by 1.4×, matching linear transmission-line theory's 1.1 to 1.7× for the main harmonics.
 
@@ -295,7 +295,7 @@ A positive-displacement pump delivers flow in half-sine pulses. The accumulator'
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-When the disc fails, a shock races out of the vent and spreads as a blast wave, followed by the gas jet with its starting vortex. The image shows density gradients, the quantity that schlieren and shadowgraph photography reveal. A weak shock is a sharp compression travelling slightly faster than sound.
+When the disc fails, a shock races out of the vent and spreads as a blast wave, followed by the gas jet with its starting vortex. After three time units the vent is closed and the vessel recharged, and the disc bursts again every six time units. The image shows density gradients, the quantity that schlieren and shadowgraph photography reveal. A weak shock is a sharp compression travelling slightly faster than sound.
 
 **How we checked it.** The leading front travels at 1.09 times the sound speed. The pressure jump behind it implies 1.11 from the Rankine–Hugoniot shock relations (2% apart). The gas model itself reproduces the exact shock-tube (Riemann) solution to 0.1%.
 
@@ -325,7 +325,7 @@ A piston compresses gas in a closed cylinder, as in a compressor or engine. The 
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-The vessel is charged to a higher pressure, then the outlet valve opens. A starting vortex leads the jet out, and the vessel pressure decays roughly exponentially. The gas left inside expands as it vents, so it cools (blowdown cooling), which is why vented cylinders frost up.
+The vessel is charged to a higher pressure, then the outlet valve opens. A starting vortex leads the jet out, and the vessel pressure decays roughly exponentially. The gas left inside expands as it vents, so it cools (blowdown cooling), which is why vented cylinders frost up. The valve closes after five time units and the vessel is recharged, so the cycle repeats every eight time units.
 
 **How we checked it.** The gas left in the vessel expands isentropically as it vents: log p against log ρ has slope 1.4005 (γ = 1.4). It ends about 15% colder than it started.
 
@@ -397,11 +397,11 @@ Liquid flows along the header and leaves through four outlets. How evenly it spl
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-A slot jet hits a plate about six slot widths away, within its 'potential core', so it arrives at nearly full speed. It stops at the stagnation point, where the pressure peaks, then turns into two wall jets that roll up vortices as they go. Air knives use this to blow liquid off products.
+A slot jet hits a plate about six slot widths away, within its 'potential core', so it arrives at nearly full speed. It stops at the stagnation point, where the pressure peaks, then turns into two wall jets that roll up vortices as they go. Air knives use this to blow liquid off products. The box is closed at the top, as with a confined jet, and after the first few seconds the jet starts to flap, so that the point where it strikes wanders from side to side. Confined slot jets do this above a Reynolds number of about 600 (here it's about 1400).
 
-**How we checked it.** The stagnation pressure on the plate is 0.89 of the jet's dynamic pressure at the nozzle, as expected for a plate within the jet's potential core (it would be 1 for a perfectly undisturbed core).
+**How we checked it.** The stagnation pressure on the plate is 0.89 of the jet's dynamic pressure at the nozzle, as expected for a plate within the jet's potential core (it would be 1 for a perfectly undisturbed core). The flapping matches Chiriac & Ortega (2002), whose confined slot jet became unsteady between Re = 585 and 610, with the jet buckling into a side-to-side flapping mode.
 
-**Further reading:** [Zuckerman & Lior (2006), Jet impingement heat transfer](https://doi.org/10.1016/S0065-2717(06)39006-5).
+**Further reading:** [Zuckerman & Lior (2006), Jet impingement heat transfer](https://doi.org/10.1016/S0065-2717(06)39006-5); [Chiriac & Ortega (2002), Unsteady flow in a confined slot jet](https://doi.org/10.1016/S0017-9310(01)00224-1).
 
 **Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasImpinging) and change the jet speed U, viscosity, and dye fading in the **Parameters** menu. **Porting to the flow-language simulator:** straightforward, as only the geometry and inflow are needed.
 
@@ -427,9 +427,9 @@ A diaphragm at the bottom of a cavity oscillates, so air is alternately pushed o
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-An air-assisted fan spray in section. We treat the droplets as fine enough to follow the air (small Stokes number), settling slowly relative to it and adding weight to the mixture. The streaks come from the uneven break-up at the nozzle.
+An air-assisted fan spray in section. We treat the droplets as fine enough to follow the air (small Stokes number), settling slowly relative to it and adding weight to the mixture. Such fine sprays behave like a jet of heavy air: the fan leaves the nozzle at its set angle, but the air it entrains soon pulls it into a narrow column. Large drops would carry on in straight lines and keep the fan open. The streaks come from the uneven break-up at the nozzle, and the spray is briefly switched off every four time units, so each restart rolls up a mushroom-shaped starting vortex.
 
-**How we checked it.** Qualitative and approximate: valid for fine droplets only. Large drops, which fly ballistically, need a separate droplet model.
+**How we checked it.** Qualitative and approximate: valid for fine droplets only, which follow the air like a single-phase jet. Large drops, which fly ballistically and hold the fan angle, need a separate droplet model.
 
 **Further reading:** Lefebvre & McDonell, Atomization and Sprays (2017).
 
@@ -465,9 +465,9 @@ Seven pins are held at a fixed hot temperature (as in a cold plate). Coolant flo
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-Hot liquid runs left to right and cold liquid right to left, separated by a conducting wall. In counterflow the cold stream can leave hotter than the hot stream does, the main advantage of the arrangement. The colour shows temperature. The properties are scaled (equivalent to a much longer exchanger) so that a useful amount of heat moves within the frame.
+Hot liquid runs left to right and cold liquid right to left, separated by a conducting wall. In a long enough counterflow exchanger, the cold stream can leave hotter than the hot stream does, the main advantage of the arrangement. This section is shorter than that: on a scale from the cold inlet (0) to the hot inlet (1), the cold stream leaves at about 0.37 and the hot stream at about 0.63. The colour shows temperature. The properties are scaled (equivalent to a much longer exchanger) so that a useful amount of heat moves within the frame.
 
-**How we checked it.** At steady state the hot stream's heat loss and the cold stream's heat gain agree to 4%. The temperature difference between the streams is constant to 2.5% along the exchanger, the signature of balanced counterflow; the section's effectiveness of 0.37 corresponds to NTU = 0.6.
+**How we checked it.** At steady state the hot stream's heat loss and the cold stream's heat gain agree to 4%. The temperature difference between the streams is constant to 2.5% along the exchanger, the signature of balanced counterflow; the section's effectiveness of 0.37 matches the balanced-counterflow result ε = NTU/(1 + NTU) for NTU = 0.6. Reaching ε above 0.5, where the cold outlet overtakes the hot outlet, would need NTU above 1: try raising the conductivity κ or lowering the flow speed U.
 
 **Further reading:** Bergman, Lavine, Incropera & DeWitt, Fundamentals of Heat and Mass Transfer; [NTU method (Wikipedia)](https://en.wikipedia.org/wiki/NTU_method).
 
@@ -499,13 +499,13 @@ Three components sit at the bottom of a tank, held hot. Warm liquid rises from e
   <span class="catalogue-play"><i class="fa-solid fa-play"></i></span>
 </div>
 
-We track temperature and water vapour, and show 'fog' wherever the vapour exceeds the saturation level for the local temperature. Right at the vent the vapour is too hot to condense, so there is a clear gap; mixing with cool air then brings it past saturation, and the cloud appears. That's why real steam is invisible at the spout.
+We track the temperature, the water vapour, and the fog (tiny droplets of liquid water). Steam leaves the vent as clear vapour. As it mixes with the cool air, the mixture becomes supersaturated, because the amount of vapour that air can hold rises steeply with temperature, and the excess condenses into fog. The droplets take a moment to form, so the fog only appears a short way above the vent, leaving a clear gap. That's why the steam itself is invisible at the spout.
 
-**How we checked it.** Qualitative: reproduces the clear gap above the vent and condensation on mixing, the mechanism described by Bohren (1987).
+**How we checked it.** Qualitative: reproduces the clear gap above the vent and condensation on mixing (the 'mixing cloud' described by Bohren, 1987). The fog forms at a finite rate k_c, a simple stand-in for droplet growth, and the vapour leaves the vent just below saturation, so all of the condensation comes from mixing.
 
 **Further reading:** Bohren, Clouds in a Glass of Beer (1987); Bohren & Albrecht, Atmospheric Thermodynamics (1998).
 
-**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasSteam) and change the vent speed V, ambient humidity, and buoyancy in the **Parameters** menu. **Porting to the flow-language simulator:** needs a vapour field and a saturation threshold.
+**Things to try:** open the [simulation in VisualPDE](/sim/?preset=CatGasSteam) and change the vent speed V, ambient humidity, buoyancy, and condensation rate k_c in the **Parameters** menu. A faster condensation rate shrinks the clear gap. **Porting to the flow-language simulator:** needs vapour and fog fields and a saturation threshold.
 
 ### Plume from a hot cylinder {#catgasheatedcylinder}
 
@@ -546,7 +546,7 @@ All of the simulations are 2D, so they show a slice through each device. We're a
 * **Walls and moving parts** are regions of very high resistance, known as Brinkman penalisation [(Angot, Bruneau & Fabrie, 1999)](https://doi.org/10.1007/s002110050401). Valves, pistons, and pumps move by giving these regions a velocity.
 * **Heat** is carried by the flow and conducts through the fluid (and through solid walls, where we say so). Warm fluid rises through a buoyancy force, using the [Boussinesq approximation](https://en.wikipedia.org/wiki/Boussinesq_approximation_(buoyancy)).
 * **Compressible gases** (in the nozzle, piston, blowdown, and burst disc) are modelled as an ideal gas with $\gamma = 1.4$, and we solve for its density, velocity, and pressure. This captures expansion, heating on compression, sound, and weak shocks.
-* **The colour** shows a dye (or the temperature) carried by the flow. Each simulation's **Views** menu also shows the walls, the speed, the vorticity, and the pressure, and, for compressible gases, the density, temperature, and Mach number.
+* **The colour** shows a dye (or the temperature) carried by the flow. Each simulation's **Views** menu also shows the walls and the vorticity, and most also show the speed and the pressure. The compressible gases show the density, temperature, Mach number, and pressure instead of the speed, and the steam plume shows its temperature and water vapour.
 
 Before building the devices, we checked each of these ingredients against an exact result.
 
