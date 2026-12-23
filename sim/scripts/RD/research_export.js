@@ -11,7 +11,7 @@
 import { containsDerivatives } from "./derivatives.js";
 import { parseNamedDefinition } from "./expressions.js";
 
-export const SPEC_VERSION = "0.1.3";
+export const SPEC_VERSION = "0.1.4";
 
 const MAX_SEED = 4294967294;
 
@@ -36,11 +36,11 @@ const FEATURE_PATTERNS = {
 };
 
 // The functions that the research codes know. The web also passes any other GLSL function through
-// to its shaders, such as step and mix.
+// to its shaders, such as dot and length.
 const KNOWN_FUNCTIONS = new Set(
   (
     "sin cos tan asin acos atan exp log sqrt sinh cosh tanh abs sign floor ceil min max mod " +
-    "pow fract clamp smoothstep " +
+    "pow fract clamp smoothstep step mix round trunc exp2 log2 inversesqrt asinh acosh atanh " +
     "H ind Bump Gauss Int " +
     "I_S I_SR I_SG I_SB I_SA I_T I_TR I_TG I_TB I_TA"
   ).split(" "),
@@ -55,12 +55,14 @@ const KNOWN_FUNCTIONS = new Set(
  *   Any that the simulation doesn't use are left out.
  * @param {number} [context.aspectRatio] - The canvas's height divided by its width.
  * @param {number} [context.domainScaleFactor] - The factor that ?sf= scales the domain by.
+ * @param {Object} [context.savedState] - The state that the simulation resets to, if it isn't given
+ *   by the initial conditions (see convertSavedState).
  * @param {string|null} [context.exportedAt] - When the export was made, as an ISO 8601 string.
  * @returns {Object} The specification.
  */
 export function exportResearchSpec(
   rawOptions,
-  { images = {}, aspectRatio = 1, domainScaleFactor = 1, exportedAt = null } = {},
+  { images = {}, aspectRatio = 1, domainScaleFactor = 1, savedState, exportedAt = null } = {},
 ) {
   const options = normaliseOptions(rawOptions);
   const dimension = options.dimension;
@@ -105,7 +107,11 @@ export function exportResearchSpec(
   };
 
   const features = findFeatures(spec, names);
-  if (options.initialState) features.push("initialStateFile");
+  if (options.initialState || savedState) features.push("initialStateFile");
+  if (savedState) {
+    const dynamic = names.filter((_, ind) => !isAlgebraic(options, ind));
+    spec.initialState = convertSavedState(savedState, dynamic, dimension);
+  }
   if (options.setSeed && features.some((f) => /^(random|whiteNoise)/.test(f))) {
     spec.random = { seed: validSeed(options.randSeed) };
   }
@@ -302,6 +308,55 @@ function convertBoundaryConditions(options, ind) {
   return conditions;
 }
 
+/**
+ * Reads the simulation's nodes from a saved state, which may have another size and shape.
+ * @param {Object} saved
+ * @param {number} saved.width - The number of nodes in the state across the domain.
+ * @param {number} saved.height - And up it.
+ * @param {Float32Array[]} saved.data - The RGBA values of species 1 to 4, then of 5 to 8, with the
+ *   lowest row first.
+ * @param {number[]} saved.repeat - The fractions of the state's sides that the domain covers.
+ * @param {number[]} saved.offset - Where on the state the domain's lowest corner is.
+ * @param {number[]} saved.points - The simulation's numbers of nodes in x and y.
+ * @param {string[]} names - The species to read, which are the first ones.
+ * @param {number} dimension
+ */
+function convertSavedState({ width, height, data, repeat, offset, points }, names, dimension) {
+  const [columns, rows] = [points[0], dimension == 1 ? 1 : points[1]];
+  // The two nearest nodes of the state to one of the simulation's, and the weight of the second.
+  const between = (k, count, size, axis) => {
+    const position = ((k + 0.5) / count) * repeat[axis] * size + offset[axis] * size - 0.5;
+    const held = Math.min(Math.max(position, 0), size - 1);
+    const low = Math.floor(held);
+    return [low, Math.min(low + 1, size - 1), held - low];
+  };
+  const values = names.map((name, ind) => {
+    const at = (i, j) => data[ind >> 2][4 * (j * width + i) + (ind % 4)];
+    const out = new Float32Array(columns * rows);
+    for (let row = 0; row < rows; row++) {
+      const [j0, j1, v] = between(row, rows, height, 1);
+      for (let column = 0; column < columns; column++) {
+        const [i0, i1, w] = between(column, columns, width, 0);
+        out[row * columns + column] =
+          (1 - v) * ((1 - w) * at(i0, j0) + w * at(i1, j0)) +
+          v * ((1 - w) * at(i0, j1) + w * at(i1, j1));
+      }
+    }
+    return [name, toBase64(out)];
+  });
+  return { points: points.slice(0, dimension), values: Object.fromEntries(values) };
+}
+
+function toBase64(floats) {
+  const bytes = new Uint8Array(floats.buffer);
+  let text = "";
+  // In parts, as a function can't take too many arguments.
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(text);
+}
+
 // Every expression that defines the problem, and whether it's an initial condition.
 function expressionsOf(spec) {
   const texts = [
@@ -372,7 +427,7 @@ function findWarnings(options, spec, wholeSteps) {
   if (options.automataMode) {
     warnings.push("Cellular automata mode has no PDE interpretation and is not supported.");
   }
-  if (options.initialState) {
+  if (options.initialState && !spec.initialState) {
     warnings.push("The initial state is loaded from a file, which is not exported.");
   }
   const functions = expressionsOf(spec).flatMap(({ text }) => unknownFunctions(text));

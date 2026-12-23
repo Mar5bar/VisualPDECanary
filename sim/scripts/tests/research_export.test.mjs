@@ -192,12 +192,12 @@ test("features: derivatives, the time step, and functions that the spec doesn't 
   assert.deepEqual(features("u_xy"), ["expressionDerivative"]);
   assert.deepEqual(features("u_xf2"), ["secondOrderOneSidedDerivative"]);
   assert.deepEqual(features("clamp(u, 0, 1) + smoothstep(0, 1, u) + pow(u, 2) + fract(x)"), []);
-  assert.deepEqual(features("step(u, 1)"), ["webFunctions"]);
+  assert.deepEqual(features("dot(u, 1)"), ["webFunctions"]);
   assert.deepEqual(features("u/dt + dx"), ["gridSpacing", "timeStep"]);
   assert.deepEqual(features("u_x + v_yy + H(u)*(1 - v) + max(floor(u), tanh (v))"), []);
   assert.match(
-    convert({ reactionStr_1: "step(u,1) + step(v,1)" })._warnings[0],
-    /do not know: step\.$/,
+    convert({ reactionStr_1: "dot(u,1) + dot(v,1)" })._warnings[0],
+    /do not know: dot\.$/,
   );
 });
 
@@ -210,6 +210,36 @@ test("seeds: only with setSeed and something random, and always valid", () => {
   assert.equal(seed(1e12), 4294967294);
   assert.equal(seed(7, { setSeed: false }), undefined);
   assert.equal(seed(7, { initCond_1: "1" }), undefined);
+});
+
+test("a saved state is read at the simulation's nodes", () => {
+  // Two species on 4 x 2 nodes: u = column + 10 row, v = -u.
+  const data = new Float32Array(4 * 4 * 2);
+  for (let k = 0; k < 8; k++) {
+    const u = (k % 4) + 10 * Math.floor(k / 4);
+    data.set([u, -u], 4 * k);
+  }
+  const saved = { width: 4, height: 2, data: [data], repeat: [1, 1], offset: [0, 0] };
+  const values = (state, name) => [
+    ...new Float32Array(Uint8Array.from(atob(state.values[name]), (c) => c.charCodeAt(0)).buffer),
+  ];
+  const convertState = (more, options = {}) =>
+    convert(options, { savedState: { ...saved, ...more } }).initialState;
+
+  const same = convertState({ points: [4, 2] });
+  assert.deepEqual(same.points, [4, 2]);
+  assert.deepEqual(values(same, "u"), [0, 1, 2, 3, 10, 11, 12, 13]);
+  assert.deepEqual(values(same, "v")[7], -13);
+  const cropped = convertState({ points: [2, 2], repeat: [0.5, 1], offset: [0.25, 0] });
+  assert.deepEqual(values(cropped, "u"), [1, 2, 11, 12]);
+  const finer = convertState({ points: [8, 2] });
+  assert.deepEqual(values(finer, "u").slice(0, 4), [0, 0.25, 0.75, 1.25]);
+  const line = convertState({ points: [4, 1], height: 1 }, { dimension: 1 });
+  assert.deepEqual([line.points, values(line, "u")], [[4], [0, 1, 2, 3]]);
+
+  const spec = convert({ initialState: "./state" }, { savedState: { ...saved, points: [4, 2] } });
+  assert.deepEqual(spec.features, ["initialStateFile"]);
+  assert.ok(!spec._warnings.some((w) => /initial state/.test(w)));
 });
 
 test("images: only those that are used", () => {

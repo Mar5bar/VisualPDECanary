@@ -12827,6 +12827,17 @@ async function VisualPDE(url) {
       domainScaleFactor,
       exportedAt: new Date().toISOString(),
     };
+    if (checkpointExists && options.resetFromCheckpoints) {
+      const { image, repeat, offset } = checkpointTexture;
+      context.savedState = {
+        width: image.width,
+        height: image.height,
+        data: [image.data, checkpointTextureGroup1?.image.data].filter(Boolean),
+        repeat: repeat.toArray(),
+        offset: offset.toArray(),
+        points: [nXDisc, nYDisc],
+      };
+    }
     const uniformNames = { I_S: "imageSourceOne", I_T: "imageSourceTwo" };
     const images = {};
     for (const name of usedImageNames(exportResearchSpec(options, context))) {
