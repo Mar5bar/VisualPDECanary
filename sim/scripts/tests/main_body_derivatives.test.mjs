@@ -186,6 +186,18 @@ test("second-order one-sided differences respect the boundary conditions", () =>
   }
 });
 
+test("on a Dirichlet side, second-order one-sided differences agree with first-order ones", () => {
+  // The equations of other species can read them there.
+  const [N, h] = [7, 0.1];
+  const f = (x, y) => 2 + 3 * x - y;
+  const grid = { j: 3, N, h, ind: 0, f, fx: () => 3, fy: () => -1, type: "dirichlet" };
+  setup({ boundaryConditions_1: "dirichlet" });
+  for (const [suffix, i, expected] of [["xf", 0, 3], ["xb", 0, 0], ["xf", N - 1, 0], ["xb", N - 1, 3]]) {
+    const value = reactionNearSides(`u_${suffix}2`, { ...grid, i });
+    assert.ok(Math.abs(value - expected) < 1e-10, `u_${suffix}2 at node ${i}: ${value}`);
+  }
+});
+
 test("timescales may use derivatives of expressions of x and y, but not of the species", () => {
   let errors = setup({ timescales: true, timescale_1: "1+(x^2)_x", timescale_2: "1" });
   assert.match(m.insertRates("TIMESCALES"), /\bdx\b/);

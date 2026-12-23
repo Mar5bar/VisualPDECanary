@@ -144,7 +144,9 @@ export function extraStencilPoints(points) {
  * Neumann, Robin and ghost shaders do for L, R, T and B:
  *   - Neumann and Robin: even reflection in the edge node, plus the flux, so the point m
  *     nodes beyond the edge is its mirror image plus 2*m*dx*robinRHS.
- *   - Dirichlet: odd reflection in the edge node (2*edge - mirror).
+ *   - Dirichlet: odd reflection in the edge node (2*edge - mirror). From the edge node itself,
+ *     where L and so on are left clamped to it, those further along (LL etc.) are too, as a
+ *     difference that mixed the two would be wrong.
  *   - Ghost: the ghost value.
  *   - Periodic: unchanged, as the textures wrap.
  * Points beyond an edge in x are filled first, then those beyond an edge in y, from points
@@ -193,7 +195,8 @@ export function extendedGhostShader(points, species, twoD, customDomain) {
           if (rule.type == "reflect") {
             value = `${at(mirror)} + ${glslFloat(2 * m)}*(${h} * robinRHS${name}${side})`;
           } else if (rule.type == "dirichlet") {
-            value = `2.0*${at(edge)} - ${at(mirror)}`;
+            const onAxis = p[1 - axis] == 0;
+            value = c == 0 && onAxis ? at(edge) : `2.0*${at(edge)} - ${at(mirror)}`;
           } else {
             value = `(${rule.value})`;
           }
