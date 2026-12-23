@@ -50,6 +50,9 @@ afterEach(async () => {
 
 async function openPopup(query) {
   await launchAt(page, "/sim/" + query);
+  // Shown on a second visit, over the Research popup.
+  const updates = page.locator("#updates_message_ok");
+  if (await updates.isVisible()) await updates.click();
   await page.locator("#research").click();
 }
 
