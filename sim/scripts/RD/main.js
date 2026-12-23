@@ -730,6 +730,15 @@ async function VisualPDE(url) {
     localOpts.id = params.get("iframeID");
   }
 
+  // The button for VisualPDE Research, whose hub links here with these parameters. It's removed
+  // rather than hidden, as showing the rest of the ui would show it too.
+  let researchHubPort;
+  if (params.has("research") || params.has("hubPort")) {
+    researchHubPort = hubPort(params.get("hubPort"));
+  } else {
+    $("#research").remove();
+  }
+
   if (params.has("no_ui")) {
     // Hide all the ui, including buttons.
     $(".ui").addClass("hidden");
@@ -911,6 +920,7 @@ async function VisualPDE(url) {
     editViewFolder.domElement.classList.add("hidden");
     $("#add_view").addClass("hidden");
     $("#llm-bot").addClass("hidden");
+    $("#research").addClass("hidden");
     configureColourbar();
 
     $("#play").css("top", "-=50");
@@ -1005,6 +1015,10 @@ async function VisualPDE(url) {
     window.gtag?.("event", "llm_bot_click");
     $("#llm-message").show();
   });
+  $("#research").click(function () {
+    window.gtag?.("event", "research_menu_open");
+    $("#research-message").show();
+  });
   $("#screenshot").click(function () {
     window.gtag?.("event", "screenshot");
     takeAScreenshot = true;
@@ -1074,6 +1088,21 @@ async function VisualPDE(url) {
   });
   $("#llm_click_close").click(function () {
     $("#llm-message").hide();
+  });
+  $("#openInHubButton").click(function () {
+    $("#research-message").hide();
+    const spec = createResearchSpec();
+    openInHub(spec, researchHubPort, (reason) => {
+      downloadResearchSpec(spec);
+      alert(reason + " We've downloaded the simulation as a file instead.");
+    });
+  });
+  $("#researchSpecButton").click(function () {
+    $("#research-message").hide();
+    downloadResearchSpec(createResearchSpec());
+  });
+  $("#research_close").click(function () {
+    $("#research-message").hide();
   });
   $("#start_tour").click(function () {
     $("#welcome").css("display", "none");
@@ -3302,31 +3331,6 @@ async function VisualPDE(url) {
       null,
       "Copy debug information to the clipboard",
     );
-
-    // Exports for VisualPDE Research, whose hub links here with these parameters.
-    if (params.has("research") || params.has("hubPort")) {
-      const port = hubPort(params.get("hubPort"));
-      addButton(
-        devButtons,
-        '<i class="fa-regular fa-download"></i> Research spec',
-        () => downloadResearchSpec(createResearchSpec()),
-        "researchSpecButton",
-        "Download this simulation as a VisualPDE Research specification",
-      );
-      addButton(
-        devButtons,
-        '<i class="fa-regular fa-share-from-square"></i> Open in hub',
-        () => {
-          const spec = createResearchSpec();
-          openInHub(spec, port, (reason) => {
-            downloadResearchSpec(spec);
-            alert(reason + " We've downloaded the simulation as a file instead.");
-          });
-        },
-        "openInHubButton",
-        "Open this simulation in the VisualPDE Research hub on this computer",
-      );
-    }
 
     addToggle(
       devButtons,

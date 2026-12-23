@@ -356,6 +356,31 @@
     </div>
   </div>
 
+  <!-- VisualPDE Research message -->
+  <div class="message big-popup" id="research-message">
+    <div class="centre_symbol"><i class="fa-solid fa-microscope"></i></div>
+    <p class="header">VisualPDE Research</p>
+    <p>
+      Solve this model with research-grade methods in Python, MATLAB or Julia, on your own computer.
+    </p>
+    <p>
+      <button class="btn-primary message_ok highlight" id="openInHubButton">Open in hub
+        <small><i class="fa-solid fa-up-right-from-square" style="vertical-align: 0em"></i></small>
+      </button><br />
+      <button class="btn-primary message_dismiss" id="researchSpecButton">
+        <i class="fa-solid fa-download icon_on_text_button"></i>Download
+      </button><br />
+      <button class="btn-primary message_dismiss" id="research_close">
+        <i class="fa-solid fa-xmark icon_on_text_button"></i>Close
+      </button>
+    </p>
+    <div id="secondary_notices">
+      <p>
+        The hub is the VisualPDE Research app, which needs to be running on this computer. You can also download the model and open it in the hub later.
+      </p>
+    </div>
+  </div>
+
   <!-- What's new message -->
   <div class="message big-popup" id="updates-message">
     <div class="centre_symbol"><i class="fa-solid fa-star"></i></div>
@@ -449,8 +474,13 @@
   <div class="ui hidden ui_button" id="share" title="Share">
     <i class="fa-solid fa-share-from-square"></i>
   </div>
+  <!-- main.js removes this button unless the address has ?research or ?hubPort=. -->
+  <div class="ui hidden ui_button" id="research" title="VisualPDE Research">
+    <i class="fa-solid fa-microscope"></i>
+  </div>
   <!-- LLM support button disabled: the external LLM it links to no longer works.
-       Uncomment to restore; the popup, styles and handlers are left in place.
+       Uncomment to restore; the popup, styles and handlers are left in place, but the
+       Research button has taken its position.
   <div class="ui hidden ui_button" id="llm-bot" title="LLM support">
     <i class="fa-solid fa-robot"></i>
   </div>

@@ -1169,6 +1169,7 @@ button.focus-params.active {
   right: var(--ui-button-h-gap);
 }
 
+#research,
 #llm-bot {
   top: 140px;
   right: var(--ui-button-h-gap);
