@@ -34,6 +34,7 @@ export function fiveColourDisplayTop() {
     uniform float embossShiny;
     uniform float embossSmoothness;
     uniform float embossSpecular;
+    uniform float embossHighlightMask;
     uniform vec3 embossLightDir;
 
     uniform vec3 contourColour;
@@ -125,7 +126,10 @@ export function embossShader() {
     vec3 normal = normalize(vec3 (-gradX/dx * dxUpscaledScale, -gradY/dy * dyUpscaledScale, embossSmoothness * (maxColourValue - minColourValue)));
     float diff = max(0.0, dot(normal, embossLightDir));
     float rz = max(0.0, 2.0*diff*normal.z - embossLightDir.z);
-    col = col*(embossDiffuse*diff + embossAmbient) + embossSpecular*pow(rz, embossShiny);
+    // Optionally scale highlights by the brightness of the underlying colour, so that dark
+    // (e.g. black) regions of a colour map stay dark rather than picking up specular glints.
+    float highlightWeight = mix(1.0, clamp(max(max(col.r, col.g), col.b), 0.0, 1.0), embossHighlightMask);
+    col = col*(embossDiffuse*diff + embossAmbient) + embossSpecular*highlightWeight*pow(rz, embossShiny);
     `;
 }
 

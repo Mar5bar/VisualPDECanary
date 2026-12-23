@@ -127,6 +127,22 @@ export function getColours(sel) {
       colours.push([0.9822, 0.6322, 0.2395, 0.75]);
       colours.push([0.962, 0.976, 0.305, 1.0]);
       break;
+    case "iris":
+      // Matches the "Iris" finish of the flow-language simulator: near-black,
+      // indigo, blue, violet, then pale sky blue.
+      colours.push([0.004, 0.004, 0.024, 0.0]);
+      colours.push([0.106, 0.11, 0.588, 0.25]);
+      colours.push([0.192, 0.345, 1.0, 0.5]);
+      colours.push([0.541, 0.42, 1.0, 0.75]);
+      colours.push([0.561, 0.831, 1.0, 1.0]);
+      break;
+    case "periwinkle":
+      colours.push([0.0, 0.0, 0.0, 0.0]);
+      colours.push([0.07, 0.06, 0.28, 0.15]);
+      colours.push([0.2, 0.21, 0.6, 0.35]);
+      colours.push([0.42, 0.46, 0.88, 0.65]);
+      colours.push([0.8, 0.8, 0.98, 1.0]);
+      break;
     case "diverging":
       colours.push([0.13850039, 0.41331206, 0.74052025, 0.0]);
       colours.push([0.60934065, 0.68212194, 0.79422987, 0.25]);

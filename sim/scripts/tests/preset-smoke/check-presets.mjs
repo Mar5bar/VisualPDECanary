@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Loads every preset in sim/scripts/RD/presets.js (via ?preset=<name> against a running
- * VisualPDE site) in a single reused browser tab and reports any JS console errors or
- * uncaught exceptions as failures. Complements the node:test unit harness in
+ * VisualPDE site) in a single reused browser tab and reports any JS console errors, uncaught
+ * exceptions or error popups as failures. Complements the node:test unit harness in
  * sim/scripts/tests/ - this exercises the ~250+ DOM/THREE.js/dat.gui-touching functions that
  * harness explicitly can't cover (see the "out of scope" section of its plan), by actually
  * running the app in a real browser instead.
@@ -17,6 +17,7 @@
  */
 import { chromium } from "playwright";
 import { BASE_URL, ensureServerRunning } from "./server.mjs";
+import { shownErrors } from "./gui-helpers.mjs";
 
 const LOAD_WAIT_MS = 1500;
 const SAMPLE_SIZE = 20;
@@ -46,6 +47,9 @@ async function checkPreset(page, name) {
     const url = `${BASE_URL}/sim/?preset=${encodeURIComponent(name)}`;
     await page.goto(url, { waitUntil: "load", timeout: 30000 });
     await page.waitForTimeout(LOAD_WAIT_MS);
+    // Errors reported through throwError/throwPresetError (e.g. a substitution named like a
+    // shader variable) show a popup without logging anything to the console.
+    messages.push(...(await shownErrors(page)));
   } finally {
     page.off("console", onConsole);
     page.off("pageerror", onPageError);
@@ -115,7 +119,7 @@ async function main() {
   }
 
   console.log("");
-  console.log(`${presetNames.length - failures.length}/${presetNames.length} presets loaded without console errors.`);
+  console.log(`${presetNames.length - failures.length}/${presetNames.length} presets loaded without errors.`);
   if (failures.length > 0) {
     console.log(`\n${failures.length} preset(s) failed:`);
     for (const { name, messages } of failures) {

@@ -79,6 +79,7 @@
         // Exclude user guide and topic pages.
         let pages = documents
         .filter((doc) => doc.layout === "page")
+        .filter((doc) => !doc.unlisted)
         .filter((doc) => doc.url.indexOf("/user-guide/") === -1)
         .filter((doc) => doc.url.indexOf("/about/") === -1);
 

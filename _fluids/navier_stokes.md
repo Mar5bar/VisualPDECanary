@@ -15,7 +15,7 @@ We consider the 2D incompressible [Navier–Stokes equations](https://en.wikiped
 $$\begin{aligned}
       \pd{u}{t} &= -\left(u  \pd{u}{x} + v  \pd{u}{y}\right) -  \pd{p}{x} + \nu \nabla^2 u  ,\\
       \pd{v}{t} &= -\left(u  \pd{v}{x} + v  \pd{v}{y}\right) -  \pd{p}{y} + \nu \nabla^2 v ,\\
-     0 &= \pd{u}{x} + \pd{v}{u},\\
+     0 &= \pd{u}{x} + \pd{v}{y},\\
     \end{aligned}$$
 
 where $u$ and $v$ are the horizontal and vertical fluid velocities, respectively, $p$ is the pressure, and $\nu$ is a viscosity parameter.
@@ -39,13 +39,17 @@ Note that some configurations may become numerically unstable; if so, increasing
 
 # Numerical details
 
-The divergence-free condition on the velocity is essentially an elliptic constraint, and VisualPDE by default cannot solve such equations as they are in some sense non-local. Instead, we solve a variation knows as a 'generalised pressure equation' given by
+The divergence-free condition on the velocity is essentially an elliptic constraint, and VisualPDE by default cannot solve such equations as they are in some sense non-local. Instead, we solve a variation known as a 'generalised pressure equation' given by
 
 $$\begin{aligned}
 \begin{aligned}
-     \pd{p}{t} = \nu\nabla^2 p + \frac{1}{M^2}\left (\pd{u}{x}+\pd{v}{y} \right ),    \end{aligned}
+     \pd{p}{t} = \nu\nabla^2 p - \frac{1}{M^2}\left (\pd{u}{x}+\pd{v}{y} \right ),    \end{aligned}
     \end{aligned}$$
 
-where $M$ is a tuning parameter (a scaled version of the Mach number) related to the speed of pressure waves.
+where $M$ is a tuning parameter (a scaled version of the Mach number) related to the speed of pressure waves. This approach is known as entropically damped artificial compressibility [(Clausen, 2013)](https://doi.org/10.1103/PhysRevE.87.013309).
+
+# Flows in pipes and devices
+
+We use the same approach, together with solid walls and inflow and outflow boundaries, to simulate [flows through pipes, valves and junctions](/fluids/engineering_flows), along with a rising plume.
 
 [^1]: Unfortunately, this is not currently supported on touch devices.

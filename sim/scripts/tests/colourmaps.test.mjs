@@ -31,6 +31,8 @@ const KNOWN_MAPS = [
   "foliage",
   "water",
   "blue",
+  "iris",
+  "periwinkle",
 ];
 
 test("getColours: every known colourmap returns 5 [r,g,b,stop] control points", () => {

@@ -540,6 +540,23 @@ test("parseStringToTEX: Greek subscripts (e.g. D_alpha) typeset as a single brac
   assert.equal(m.parseStringToTEX("x_nuclear + y_12"), "x_{nuclear} + y_{12}");
 });
 
+test("parseStringToTEX: nested calls of the same function each get their own braces (regression: the inner call's indices used to be shifted by the outer call's closing brace, giving e.g. m\\in and unbalanced braces)", () => {
+  m.__setState({
+    options: { minX: "0", minY: "0", dimension: "2" },
+    listOfSpecies: ["u", "v"],
+    listOfReactions: ["UFUN", "VFUN"],
+  });
+  stubThrowError();
+  assert.equal(m.parseStringToTEX("min(a,min(b,c))"), "\\min{\\left[a,\\min{\\left(b,c\\right)}\\right]}");
+  assert.equal(
+    m.parseStringToTEX("max(min(a,min(b,c)), max(d,e))"),
+    "\\max{\\left[\\min{\\left(a,\\min{\\left[b,c\\right]}\\right)}, \\max{\\left(d,e\\right)}\\right]}",
+  );
+  assert.equal(m.parseStringToTEX("sqrt(1+sqrt(x))"), "\\sqrt{1+\\sqrt{x}}");
+  assert.equal(m.parseStringToTEX("abs(abs(x)-1)"), "\\abs{\\abs{x}-1}");
+  assert.equal(m.parseStringToTEX("min(a,b)+min(c,d)"), "\\min{\\left(a,b\\right)}+\\min{\\left(c,d\\right)}");
+});
+
 // --- migrateGlobalIntSyntax ---------------------------------------------------
 
 test("migrateGlobalIntSyntax: is a no-op when there's no old globalIntegralFun field", () => {
@@ -828,4 +845,56 @@ test("autoCorrectDefinition: leaves a half-typed row and a non-definition alone"
   // "unable to evaluate" error the user should see instead.
   assert.equal(m.autoCorrectDefinition("a = "), "a = ");
   assert.equal(m.autoCorrectDefinition("not a definition"), "not a definition");
+});
+
+// --- nextFrameTimestamp (maxFrameRate cap in animate) -------------------------
+
+function framesRun(refreshHz, cap, seconds = 10) {
+  let last = -Infinity;
+  let ran = 0;
+  const dt = 1000 / refreshHz;
+  for (let i = 0; i < refreshHz * seconds; i++) {
+    const next = m.nextFrameTimestamp(i * dt, last, cap);
+    if (next !== null) {
+      last = next;
+      ran++;
+    }
+  }
+  return ran / seconds;
+}
+
+test("nextFrameTimestamp: a 60fps cap leaves a 60Hz display untouched", () => {
+  assert.equal(framesRun(60, 60), 60);
+});
+
+test("nextFrameTimestamp: a 60fps cap halves 120Hz and averages ~60 on 144Hz", () => {
+  // (+0.1: the very first frame of the 10s window always runs.)
+  assert.ok(Math.abs(framesRun(120, 60) - 60) <= 0.2);
+  const at144 = framesRun(144, 60);
+  assert.ok(Math.abs(at144 - 60) <= 1, `got ${at144} fps at 144Hz`);
+});
+
+test("nextFrameTimestamp: tolerates jitter at the cap and doesn't burst after a stall", () => {
+  // Frames arriving 0.5ms early still run.
+  assert.notEqual(m.nextFrameTimestamp(16.2, 0, 60), null);
+  // After a long stall, frames resume at the capped rate rather than bursting to catch up:
+  // over the next 100ms of a 120Hz display, at most one more than the 6 frames a steady 60fps
+  // would give.
+  let last = 0;
+  let ran = 0;
+  for (let i = 0; i <= 12; i++) {
+    const next = m.nextFrameTimestamp(5000 + (i * 1000) / 120, last, 60);
+    if (next !== null) {
+      last = next;
+      ran++;
+    }
+  }
+  assert.ok(ran <= 8, `ran ${ran} frames in 100ms after a stall`);
+});
+
+test("optimisationTargetFPS: 30fps, unless Max FPS caps the rate below that", () => {
+  assert.equal(m.optimisationTargetFPS(0), 30);
+  assert.equal(m.optimisationTargetFPS(60), 30);
+  // A cap of 20 must not be mistaken for a device too slow for 30fps.
+  assert.equal(m.optimisationTargetFPS(20), 20);
 });

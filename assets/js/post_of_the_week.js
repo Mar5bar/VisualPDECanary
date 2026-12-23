@@ -3,6 +3,7 @@ let documents = await loadDocs();
 // Exclude user guide and topic pages from search results.
 let pages = documents
   .filter((doc) => doc.layout === "page")
+  .filter((doc) => !doc.unlisted)
   .filter((doc) => doc.url.indexOf("/user-guide/") === -1);
 
 // Get the number of days since a fixed baseline date.

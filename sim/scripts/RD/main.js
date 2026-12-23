@@ -238,6 +238,7 @@ async function VisualPDE(url) {
   let texHighlightGeneration = 0;
   let isRunning,
     isSuspended = false,
+    lastFrameTimestamp = -Infinity,
     isLoading = true,
     isRecording = false,
     isOptimising = false,
@@ -2044,6 +2045,9 @@ async function VisualPDE(url) {
       embossSpecular: {
         type: "f",
       },
+      embossHighlightMask: {
+        type: "f",
+      },
       embossLightDir: {
         type: "vec3",
       },
@@ -2411,6 +2415,14 @@ async function VisualPDE(url) {
       .add(options, "numTimestepsPerFrame", 1, 1000, 1)
       .name("Steps/frame");
     createOptionSlider(controllers["numTimestepsPerFrame"], 1, 400, 1);
+
+    controllers["maxFrameRate"] = root
+      .add(options, "maxFrameRate")
+      .name("Max FPS")
+      .onChange(function () {
+        lastFrameTimestamp = -Infinity;
+      });
+    controllers["maxFrameRate"].min(0);
 
     controllers["dt"] = root
       .add(options, "dt")
@@ -3238,6 +3250,8 @@ async function VisualPDE(url) {
         "Lava flow": "lavaflow",
         Midnight: "midnight",
         Pastels: "pastels",
+        Iris: "iris",
+        Periwinkle: "periwinkle",
         Pride: "pride",
         "Red-green": "redGreen",
         Retro: "retro",
@@ -3471,6 +3485,17 @@ async function VisualPDE(url) {
       });
     createOptionSlider(controllers["embossShiny"], 0, 100, 1);
     embossControllers.push(controllers["embossShiny"]);
+
+    controllers["embossHighlightMask"] = root
+      .add(options, "embossHighlightMask")
+      .name("Highlight mask")
+      .onChange(function () {
+        setEmbossUniforms();
+        renderIfNotRunning();
+        updateView(this.property);
+      });
+    createOptionSlider(controllers["embossHighlightMask"], 0, 1, 0.001);
+    embossControllers.push(controllers["embossHighlightMask"]);
 
     controllers["embossTheta"] = root
       .add(options, "embossTheta")
@@ -3971,10 +3996,26 @@ async function VisualPDE(url) {
     });
   }
 
-  function animate() {
+  function animate(timestamp = performance.now()) {
     if (isSuspended) {
       requestAnimationFrame(animate);
       return;
+    }
+    // Optionally cap the frame rate, so that high-refresh-rate displays (e.g. 120Hz) don't
+    // timestep faster than intended. Early ticks are skipped; advancing the target time by a
+    // whole interval (rather than resetting it to now) keeps the average rate at the cap on
+    // displays whose refresh rate isn't a multiple of it.
+    if (options.maxFrameRate > 0) {
+      const next = nextFrameTimestamp(
+        timestamp,
+        lastFrameTimestamp,
+        options.maxFrameRate,
+      );
+      if (next === null) {
+        requestAnimationFrame(animate);
+        return;
+      }
+      lastFrameTimestamp = next;
     }
     if (options.showStats || isOptimising) stats.begin();
 
@@ -4032,21 +4073,52 @@ async function VisualPDE(url) {
     requestAnimationFrame(animate);
   }
 
+  /**
+   * Frame-rate capping for animate(). Given the timestamp of the current animation frame, the
+   * reference time of the last frame that ran, and a cap in frames per second, returns null if
+   * this frame should be skipped, or otherwise the new reference time. The reference advances
+   * by a whole interval (rather than jumping to the current time) so that the average rate
+   * matches the cap even when the display's refresh rate isn't a multiple of it, and is never
+   * allowed to fall more than half an interval behind (e.g. after a pause or a slow frame), so
+   * that a stall is never followed by a burst of catch-up frames.
+   * @param {number} timestamp - Current frame time in ms.
+   * @param {number} last - Reference time of the last frame that ran, in ms.
+   * @param {number} maxFrameRate - The cap, in frames per second (> 0).
+   * @returns {number|null}
+   */
+  function nextFrameTimestamp(timestamp, last, maxFrameRate) {
+    const interval = 1000 / maxFrameRate;
+    // A little slack, so that jitter in a display running at exactly the cap doesn't drop frames.
+    if (timestamp - last < interval - 1.5) return null;
+    return Math.max(last + interval, timestamp - interval / 2);
+  }
+
+  /**
+   * The frame rate that optimiseFPS() aims for: 30 FPS, or the Max FPS cap if that is lower,
+   * since a capped simulation can never exceed its cap and isn't slow for running at it.
+   * @param {number} maxFrameRate - The Max FPS cap (0 for no cap).
+   * @returns {number}
+   */
+  function optimisationTargetFPS(maxFrameRate) {
+    return maxFrameRate > 0 ? Math.min(30, maxFrameRate) : 30;
+  }
+
   function optimiseFPS() {
     // Return immediately if we're already waiting for the FPS to stabilise.
     if (stabilisingFPSTimer) return;
     // If we're already at 1 TPF, stop optimising.
     if (options.numTimestepsPerFrame == 1) return doneOptimising();
     const fps = stats.getFPS();
-    // If we're already at 30 FPS, stop optimising.
-    if (fps > 29) return doneOptimising();
+    const target = optimisationTargetFPS(options.maxFrameRate);
+    // If we're already at the target FPS, stop optimising.
+    if (fps > target - 1) return doneOptimising();
 
-    // If stats has returned a new FPS, update the number of timesteps per frame to target 30 FPS.
+    // If stats has returned a new FPS, update the number of timesteps per frame to hit the target.
     if (lastFPS != Math.floor(fps)) {
       lastFPS = Math.floor(fps);
       options.numTimestepsPerFrame = Math.max(
         1,
-        Math.floor((options.numTimestepsPerFrame * fps) / 30),
+        Math.floor((options.numTimestepsPerFrame * fps) / target),
       );
       controllers["numTimestepsPerFrame"].updateDisplay();
       stabilisingFPSTimer = setTimeout(
@@ -8282,9 +8354,10 @@ async function VisualPDE(url) {
       );
 
       let expressionNames = getExpressionNames();
+      // No "g" flag: test() on a global regex resumes from its lastIndex, so repeated calls
+      // (one per diffusion term) would give alternating answers.
       let expressionNameRegex = new RegExp(
         "\\b(?:" + expressionNames.join("|") + ")\\b",
-        "g",
       );
       function containsExpressionName(s) {
         if (expressionNames.length == 0) return false;
@@ -8415,7 +8488,17 @@ async function VisualPDE(url) {
     const nameVals = getExpressionNameVals().filter(([, , shown]) => shown);
     if (nameVals.length === 0) return str;
     const rows = nameVals
-      .map(([name, rhs]) => "\\textstyle " + name + " &= " + rhs)
+      .map(
+        ([name, rhs]) =>
+          "\\textstyle " +
+          name +
+          " &= " +
+          // The rows are appended after the equations' own logical-operator pass (see
+          // buildEquationDisplayTeX), and a bare & would end the aligned column.
+          rhs
+            .replaceAll("&&", "\\,\\land\\, ")
+            .replaceAll("||", "\\,\\lor\\, "),
+      )
       .join("\\\\\n    ");
     return str.replace(
       /\s*\\end\{aligned\}\$\s*$/,
@@ -8545,53 +8628,43 @@ async function VisualPDE(url) {
   function replaceFunctionInTeX(str, func, withBrackets) {
     // Replace a function, like sqrt(expression), with \sqrt{expression} in str.
     // withBrackets specifies whether or not we should include brackets in between {}.
-    var newStr = str;
-    var addedChars = 0;
-    const matches = str.matchAll(new RegExp("\\b" + func + "\\b", "g"));
-    let funcInd,
-      startInd,
-      endInd,
-      subStr,
-      depth,
-      foundBracket,
-      ind,
-      offset = 0;
-    for (const match of matches) {
-      funcInd = match.index;
-      startInd = funcInd + func.length;
-      subStr = str.slice(startInd);
-      ind = 0;
-      depth = 0;
-      foundBracket = false;
+    // Matches are processed from right to left, each against the current string, so that the
+    // edits for one call never shift the indices of the calls still to be processed - in
+    // particular, nested calls of the same function (e.g. min(a,min(b,c))), where an outer
+    // call's closing bracket lies after an inner call.
+    const matches = Array.from(
+      str.matchAll(new RegExp("\\b" + func + "\\b", "g")),
+    );
+    for (let k = matches.length - 1; k >= 0; k--) {
+      const funcInd = matches[k].index;
+      const startInd = funcInd + func.length;
       // Try to find paired brackets.
-      while (
-        (ind <= subStr.length) &
-        (!foundBracket | !(foundBracket && depth == 0))
-      ) {
-        depth += ["(", "["].includes(subStr[ind]);
-        depth -= [")", "]"].includes(subStr[ind]);
-        foundBracket |= depth;
+      let ind = startInd,
+        depth = 0,
+        foundBracket = false;
+      while (ind < str.length && !(foundBracket && depth == 0)) {
+        if (["(", "["].includes(str[ind])) depth += 1;
+        if ([")", "]"].includes(str[ind])) depth -= 1;
+        foundBracket ||= depth != 0;
         ind += 1;
       }
       // If we found correctly paired brackets, replace them. Otherwise, do nothing.
       if (foundBracket && depth == 0) {
-        endInd = ind - 1 + startInd;
-        // Insert a backslash and record that we've added a character, which will shift all indices in newStr.
-        newStr = insertStrAtIndex(newStr, "\\", funcInd + offset);
-        offset += 1;
-        if (withBrackets) {
-          // Insert braces before and after brackets.
-          newStr = insertStrAtIndex(newStr, "{", startInd + offset);
-          offset += 1;
-          newStr = insertStrAtIndex(newStr, "}", endInd + 1 + offset);
-          offset += 1;
-        } else {
-          newStr = replaceStrAtIndex(newStr, "{", startInd + offset);
-          newStr = replaceStrAtIndex(newStr, "}", endInd + offset);
-        }
+        const endInd = ind - 1;
+        const inner = withBrackets
+          ? str.slice(startInd, endInd + 1)
+          : str.slice(startInd + 1, endInd);
+        str =
+          str.slice(0, funcInd) +
+          "\\" +
+          func +
+          "{" +
+          inner +
+          "}" +
+          str.slice(endInd + 1);
       }
     }
-    return newStr;
+    return str;
   }
 
   function enableImageLookupInShader(str) {
@@ -12334,6 +12407,7 @@ async function VisualPDE(url) {
     uniforms.embossShiny.value = options.embossShiny;
     uniforms.embossSmoothness.value = options.embossSmoothness;
     uniforms.embossSpecular.value = options.embossSpecular;
+    uniforms.embossHighlightMask.value = options.embossHighlightMask;
     uniforms.embossLightDir.value = new THREE.Vector3(
       Math.sin(options.embossTheta) * Math.cos(options.embossPhi),
       Math.sin(options.embossTheta) * Math.sin(options.embossPhi),

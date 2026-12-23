@@ -1,0 +1,49 @@
+/* Fluid-control catalogue: a still image per simulation that becomes the live simulation on click. */
+.catalogue-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  aspect-ratio: 640 / 423;
+  margin: 1em auto;
+  border: 2px solid black;
+  background-color: black;
+  cursor: pointer;
+}
+.catalogue-frame img,
+.catalogue-frame iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+  object-fit: cover;
+}
+.catalogue-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background-color: var(--play-button-color);
+  color: white;
+  font-size: 1.4rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 4px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.catalogue-frame:hover .catalogue-play,
+.catalogue-frame:focus-visible .catalogue-play {
+  background-color: var(--play-button-hover-color);
+}
+.catalogue-frame.live {
+  cursor: default;
+}
+.catalogue-frame.live img,
+.catalogue-frame.live .catalogue-play {
+  display: none;
+}

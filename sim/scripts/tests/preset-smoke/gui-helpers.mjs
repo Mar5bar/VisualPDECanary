@@ -128,6 +128,24 @@ export async function setCrossDiffusion(page, on) {
 }
 
 /**
+ * The messages of any error popups VisualPDE is showing (#error from throwError, #bad_preset
+ * from throwPresetError), which aren't logged to the console.
+ */
+export async function shownErrors(page) {
+  return page.evaluate(() =>
+    [
+      ["#error", "#error_description"],
+      ["#bad_preset", "#preset_description"],
+    ]
+      .filter(([box]) => {
+        const el = document.querySelector(box);
+        return el && getComputedStyle(el).display != "none";
+      })
+      .map(([, text]) => `[error popup] ${document.querySelector(text)?.innerText.trim()}`),
+  );
+}
+
+/**
  * Attaches console/pageerror listeners to `page` and returns the accumulator array messages get
  * pushed into - call this once per page, before navigating.
  */
