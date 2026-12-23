@@ -40,7 +40,7 @@ const FEATURE_PATTERNS = {
 const KNOWN_FUNCTIONS = new Set(
   (
     "sin cos tan asin acos atan exp log sqrt sinh cosh tanh abs sign floor ceil min max mod " +
-    "clamp smoothstep " +
+    "pow fract clamp smoothstep " +
     "H ind Bump Gauss Int " +
     "I_S I_SR I_SG I_SB I_SA I_T I_TR I_TG I_TB I_TA"
   ).split(" "),

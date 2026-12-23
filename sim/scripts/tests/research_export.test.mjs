@@ -191,7 +191,7 @@ test("features: derivatives, the time step, and functions that the spec doesn't 
   assert.deepEqual(features("(u^2)_x"), ["expressionDerivative"]);
   assert.deepEqual(features("u_xy"), ["expressionDerivative"]);
   assert.deepEqual(features("u_xf2"), ["secondOrderOneSidedDerivative"]);
-  assert.deepEqual(features("clamp(u, 0, 1) + smoothstep(0, 1, u)"), []);
+  assert.deepEqual(features("clamp(u, 0, 1) + smoothstep(0, 1, u) + pow(u, 2) + fract(x)"), []);
   assert.deepEqual(features("step(u, 1)"), ["webFunctions"]);
   assert.deepEqual(features("u/dt + dx"), ["gridSpacing", "timeStep"]);
   assert.deepEqual(features("u_x + v_yy + H(u)*(1 - v) + max(floor(u), tanh (v))"), []);
