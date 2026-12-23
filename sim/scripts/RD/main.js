@@ -115,6 +115,8 @@ import {
   reactionTokenOfSpecies,
   MAX_SPECIES_SUPPORTED,
 } from "./species_config.js";
+import { exportResearchSpec, usedImageNames } from "./research_export.js";
+import { hubPort, openInHub } from "./research_handoff.js";
 import { auxiliary_GLSL_funs } from "../auxiliary_GLSL_funs.js";
 import {
   containsDerivatives,
@@ -3300,6 +3302,31 @@ async function VisualPDE(url) {
       null,
       "Copy debug information to the clipboard",
     );
+
+    // Exports for VisualPDE Research, whose hub links here with these parameters.
+    if (params.has("research") || params.has("hubPort")) {
+      const port = hubPort(params.get("hubPort"));
+      addButton(
+        devButtons,
+        '<i class="fa-regular fa-download"></i> Research spec',
+        () => downloadResearchSpec(createResearchSpec()),
+        "researchSpecButton",
+        "Download this simulation as a VisualPDE Research specification",
+      );
+      addButton(
+        devButtons,
+        '<i class="fa-regular fa-share-from-square"></i> Open in hub',
+        () => {
+          const spec = createResearchSpec();
+          openInHub(spec, port, (reason) => {
+            downloadResearchSpec(spec);
+            alert(reason + " We've downloaded the simulation as a file instead.");
+          });
+        },
+        "openInHubButton",
+        "Open this simulation in the VisualPDE Research hub on this computer",
+      );
+    }
 
     addToggle(
       devButtons,
@@ -12784,6 +12811,55 @@ async function VisualPDE(url) {
       webGPUFallback: webGPUFailureReason(),
     });
     copyToClipboard(str);
+  }
+
+  /**
+   * Converts the simulation, with any images that it uses, to a VisualPDE Research specification.
+   * @returns {Object} The specification.
+   */
+  function createResearchSpec() {
+    const context = {
+      aspectRatio,
+      domainScaleFactor,
+      exportedAt: new Date().toISOString(),
+    };
+    const uniformNames = { I_S: "imageSourceOne", I_T: "imageSourceTwo" };
+    const images = {};
+    for (const name of usedImageNames(exportResearchSpec(options, context))) {
+      const image = uniforms[uniformNames[name]].value?.image;
+      try {
+        images[name] = imageToPNG(image);
+      } catch (error) {
+        alert(`We couldn't read the image ${name}, so it's not in the export: ${error.message}`);
+      }
+    }
+    return exportResearchSpec(options, { ...context, images });
+  }
+
+  /**
+   * Returns a loaded image as a PNG data URI, at its own size. Throws an error if the image
+   * hasn't loaded, or comes from another site that doesn't let its pixels be read.
+   */
+  function imageToPNG(image) {
+    if (!image?.naturalWidth) throw new Error("it hasn't loaded.");
+    const imageCanvas = document.createElement("canvas");
+    imageCanvas.width = image.naturalWidth;
+    imageCanvas.height = image.naturalHeight;
+    imageCanvas.getContext("2d").drawImage(image, 0, 0);
+    return imageCanvas.toDataURL("image/png");
+  }
+
+  /**
+   * Downloads a VisualPDE Research specification as a JSON file named after the simulation.
+   */
+  function downloadResearchSpec(spec) {
+    const link = document.createElement("a");
+    link.download = spec.title.replaceAll(/[^\p{L}\p{N}]+/gu, "-") + ".json";
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(spec, null, 2)], { type: "application/json" }),
+    );
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
   /**
