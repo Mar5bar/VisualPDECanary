@@ -999,8 +999,9 @@ test("the state read back on a large grid is exactly the state stepped, with 5-8
 });
 
 test("a species clamped at the edges evolves the same whatever the other species' conditions", async () => {
-  // Second-order one-sided differences reach two nodes beyond the edge, so they test that
-  // every neighbour is clamped, whether that's done by the texture's wrap mode (when every
+  // Second-order one-sided differences reach two nodes beyond the edge, so they test every
+  // neighbour that the conditions fill in from the clamped ones (the unit tests check those
+  // two nodes away), whether they're clamped by the texture's wrap mode (when every
   // species in a group is clamped) or in the shader (when only some are, and always for
   // species 5-8). Species a is compared with a run where four species all clamp, so the
   // texture clamps: run alone, beside a periodic species, and among five species (all

@@ -634,7 +634,7 @@ I_TG(x, y + sin(u))
 
 First derivatives in space, accessed with `u_x`, `u_y`, ..., are computed using a central finite difference discretisation by default. By appending `f` or `b` to the subscript, such as `u_xf`, you can tell VisualPDE to use a forward or a backward difference, respectively. Forward differences sample the solution at increased $x$ (or $y$), whilst backward differences sample at decreased $x$ (or $y$). These specialised schemes can be used in [upwind schemes](https://en.wikipedia.org/wiki/Upwind_scheme) and often reduce numerical artefacts, but at the expense of typically larger numerical error.
 
-Forward and backward differences can also be computed with second-order numerical schemes by appending `2` to the subscript, though in general this will only respect Periodic boundary conditions in the direction of the derivative. This syntax can only be used in the [**Equations**](#edit) menu.
+Forward and backward differences can also be computed with second-order numerical schemes by appending `2` to the subscript, such as `u_xf2`. They respect the boundary conditions, by reflection for Neumann and Robin conditions, for example. This syntax can only be used in the [**Equations**](#edit) menu.
 
 #### Derivatives of expressions
 

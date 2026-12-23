@@ -6973,6 +6973,18 @@ async function VisualPDE(url) {
   // that fills in any points beyond the first ring wherever they lie beyond the edges, and the
   // points that the templates need to add to the 9 they fetch (see addStencilPoints).
   function simReactionStencil(reactionShader) {
+    // The boundary conditions only fill in L, R, T and B, but second-order one-sided differences
+    // such as u_xf2 (uvwqXFXF.r) also read RR and so on, so they're taken as (u)_xf2.
+    reactionShader = reactionShader.replace(
+      /\buvwq(2?)([XY])([FB])\2\3\.([rgba])\b/g,
+      (_, group, direction, kind, channel) => {
+        const name = listOfSpecies[(group ? 4 : 0) + "rgba".indexOf(channel)];
+        return expandDerivatives(
+          `(${name})_${direction.toLowerCase()}${kind.toLowerCase()}2`,
+          { species: listOfSpecies },
+        );
+      },
+    );
     const twoD = options.dimension > 1;
     const customDomain = options.domainViaIndicatorFun;
     const points = stencilClosure(nodeTokenOffsets(reactionShader), twoD, { customDomain });

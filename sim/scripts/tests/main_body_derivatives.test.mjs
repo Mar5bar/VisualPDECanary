@@ -128,6 +128,64 @@ test("simReactionStencil fills in points beyond Neumann edges from robinRHS", ()
   assert.doesNotMatch(shader, /\.g = /);
 });
 
+/**
+ * The reaction term str at node (i, j) of an N by N grid of spacing h whose sides all have the
+ * same type of condition, for species number ind with values f and derivatives fx and fy. The
+ * neighbours start clamped at the sides, and the first ring is filled in as RDShaderRobinX/Y do.
+ */
+function reactionNearSides(str, { i, j, N, h, ind, f, fx, fy, type }) {
+  const { shader, extra } = m.simReactionStencil("float RATE = " + m.parseShaderString(str) + ";");
+  assert.deepEqual(extra, []);
+  const clamp = (k) => Math.min(Math.max(k, 0), N - 1);
+  const at = (k, l) => f(clamp(k) * h, clamp(l) * h);
+  const [prefix, channel] = [ind < 4 ? "uvwq" : "uvwq2", "rgba"[ind % 4]];
+  const name = ["u", "v", "w", "q", "u5", "u6", "u7", "u8"][ind];
+  const [x, y, end] = [i * h, j * h, (N - 1) * h];
+  const flux = { L: -fx(0, y), R: fx(end, y), B: -fy(x, 0), T: fy(x, end) };
+  const env = { dx: h, dy: h, step_x: 1 / N, step_y: 1 / N };
+  env.textureCoords = { x: (i + 0.5) / N, y: (j + 0.5) / N };
+  for (const [di, dj] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+    env[prefix + stencilName(di, dj)] = { [channel]: at(i + di, j + dj) };
+  }
+  for (const [side, value] of Object.entries(flux)) env["robinRHS" + name + side] = value;
+  if (type == "neumann") {
+    for (const [side, opposite, beyond] of [
+      ["L", "R", i == 0],
+      ["R", "L", i == N - 1],
+      ["B", "T", j == 0],
+      ["T", "B", j == N - 1],
+    ]) {
+      if (beyond) env[prefix + side][channel] = env[prefix + opposite][channel] + 2 * h * flux[side];
+    }
+  }
+  const body = shader.replace("float RATE =", "return");
+  return new Function(...Object.keys(env), body)(...Object.values(env));
+}
+
+test("second-order one-sided differences respect the boundary conditions", () => {
+  // Reflecting in a Neumann side is exact for quadratics, and in a Dirichlet side for linear
+  // fields. The nodes on Dirichlet sides are overwritten, so aren't tested.
+  const [N, h] = [7, 0.1];
+  for (const [type, a] of [["neumann", 1.5], ["dirichlet", 0]]) {
+    const f = (x, y) => 2 + 3 * x - y + a * (x ** 2 - 2 * y ** 2);
+    const fx = (x) => 3 + 2 * a * x;
+    const fy = (_, y) => -1 - 4 * a * y;
+    const margin = type == "dirichlet" ? 1 : 0;
+    for (const [ind, name] of [[0, "u"], [5, "u6"]]) {
+      setup({ numSpecies: 8, ["boundaryConditions_" + (ind + 1)]: type });
+      for (const [suffix, exact] of [["xf2", fx], ["xb2", fx], ["yf2", fy], ["yb2", fy]]) {
+        for (let i = margin; i < N - margin; i++) {
+          for (let j = margin; j < N - margin; j++) {
+            const value = reactionNearSides(`${name}_${suffix}`, { i, j, N, h, ind, f, fx, fy, type });
+            const error = Math.abs(value - exact(i * h, j * h));
+            assert.ok(error < 1e-10, `${type} ${name}_${suffix} at (${i}, ${j}): error ${error}`);
+          }
+        }
+      }
+    }
+  }
+});
+
 test("timescales may use derivatives of expressions of x and y, but not of the species", () => {
   let errors = setup({ timescales: true, timescale_1: "1+(x^2)_x", timescale_2: "1" });
   assert.match(m.insertRates("TIMESCALES"), /\bdx\b/);
