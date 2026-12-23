@@ -864,6 +864,19 @@ button.focus-params.active {
   direction: rtl;
 }
 
+/* Always show the scrollbar (invisible unless there's something to scroll), so that opening a
+   folder tall enough to need it doesn't shift the panel's contents. Safari would only shift them
+   once the mouse leaves the folder's title, even with scrollbar-gutter: stable. */
+@supports selector(::-webkit-scrollbar) {
+  #rightGUI {
+    overflow-y: scroll;
+  }
+
+  #rightGUI::-webkit-scrollbar {
+    background: transparent;
+  }
+}
+
 /* #rightGUI > ul > li.folder > div > ul,
 .dg li.folder li.folder ul {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -2078,6 +2091,13 @@ select {
   padding-top: 0;
   padding-bottom: 0;
   text-align: center;
+}
+
+/* Narrow enough for two to fit side by side even when the panel's scrollbar is showing, so that
+   they don't re-wrap when it appears. */
+#dev_buttons button {
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
 }
 
 .button_list a.wide,

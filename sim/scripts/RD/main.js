@@ -3271,7 +3271,7 @@ async function VisualPDE(url) {
     root = devFolder;
     addInfoButton(root, "/user-guide/advanced-options#dev");
     // Dev.
-    const devButtons = addButtonList(root);
+    const devButtons = addButtonList(root, "dev_buttons");
     // Copy configuration as raw JSON.
     addButton(
       devButtons,
