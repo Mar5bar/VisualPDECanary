@@ -22,4 +22,6 @@ echo "== Checking presets for console errors =="
 node check-presets.mjs "$@"
 
 echo "== Running GUI interaction tests =="
-node --test *.test.mjs
+# One file at a time: they share a dev server, which the file that started it stops when it
+# finishes, whether or not others are still using it.
+node --test --test-concurrency=1 *.test.mjs
