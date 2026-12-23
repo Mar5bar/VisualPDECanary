@@ -223,6 +223,8 @@ if (expandingOptionsInProgress) {
 async function VisualPDE(url) {
   let canvas, gl, manualInterpolationNeeded, camCanvas;
   let camera, simCamera, scene, simScene, renderer, aspectRatio, controls;
+  // While the page loads, the callbacks of typesetting asked for (see runMathJax), then null.
+  let heldTypesetting = [];
   // The WebGPU backend, if this page is running on WebGPU (see webgpu/backend_select.js);
   // null on WebGL. Functions that touch the GPU delegate to it when it's set.
   let gpuBackend = null,
@@ -819,6 +821,9 @@ async function VisualPDE(url) {
 
   // Initialise simulation and GUI.
   init();
+  // What init() set up is about to be replaced by the simulation being loaded, whose kernels
+  // are worth compiling while the rest of the page is set up.
+  if (gpuBackend) gpuBackend.eager = true;
 
   // Load things from the search string, if anything is there.
   // Unless this value is set to false later, we will load a default preset.
@@ -878,6 +883,12 @@ async function VisualPDE(url) {
   }
   sessionStorage.removeItem("options");
   sessionStorage.removeItem("oldQueryString");
+
+  if (gpuBackend) gpuBackend.eager = false;
+  // Typeset the page's maths once the simulation has had the chance to start.
+  (gpuBackend ? gpuBackend.whenReady() : Promise.resolve()).then(() =>
+    requestAnimationFrame(() => requestAnimationFrame(releaseMathJax)),
+  );
 
   if (params.has("view")) {
     options.activeViewInd = Number(params.get("view")).clamp(
@@ -4728,7 +4739,9 @@ async function VisualPDE(url) {
    */
   function advance(numSteps) {
     if (gpuBackend) {
-      // Wait for any pipelines that are still being built.
+      // Wait for any pipelines that are still being built, including the scheme's if it's
+      // just been changed.
+      gpuBackend.setScheme(options.timesteppingScheme);
       if (!gpuBackend.isReady()) return;
       syncGpuParams();
     }
@@ -4816,6 +4829,7 @@ async function VisualPDE(url) {
       },
       async step(numSteps) {
         // On WebGPU, advance() skips steps while pipelines are being built.
+        gpuBackend?.setScheme(options.timesteppingScheme);
         if (gpuBackend) await gpuBackend.whenReady();
         advance(numSteps);
       },
@@ -7374,7 +7388,7 @@ async function VisualPDE(url) {
       );
       parts.timescales = insertRates("TIMESCALES");
       parts.timescalesGroup1 = insertRates("TIMESCALESGROUP1");
-      gpuBackend.setSimulation(parts);
+      gpuBackend.setSimulation(parts, options.timesteppingScheme);
       // The display's kernels look beyond the edges as the simulation does, so are rebuilt
       // if that's changed (e.g. a boundary condition changed in the GUI), as WebGL's display
       // sees the textures' new wrapping.
@@ -13719,8 +13733,21 @@ async function VisualPDE(url) {
    * @returns {Promise} A promise that resolves when typesetting is complete.
    */
   function runMathJax(args) {
+    // Typesetting takes the main thread long enough to hold up a simulation that's loading,
+    // so what's asked for until it has started is done at once, afterwards.
+    if (heldTypesetting)
+      return new Promise((resolve) => heldTypesetting.push(resolve));
     if (MathJax.typesetPromise != undefined)
       return MathJax.typesetPromise(args);
+  }
+
+  // Typesets everything asked for while the page was loading. (If MathJax hasn't loaded yet,
+  // it typesets the page itself when it does.)
+  function releaseMathJax() {
+    const resolves = heldTypesetting;
+    heldTypesetting = null;
+    if (resolves?.length)
+      runMathJax()?.then(() => resolves.forEach((resolve) => resolve()));
   }
 
   /**

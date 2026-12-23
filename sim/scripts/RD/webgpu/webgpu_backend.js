@@ -37,6 +37,14 @@ const CHECKPOINT_FORMAT = "rgba32float";
 // simulation whose timestepping or Dirichlet conditions failed to build doesn't run, as on
 // WebGL. (Initial conditions that failed to build only stop it being reset; see canClear.)
 const SIMULATION_BUILDS = ["simulation", "enforce"];
+// The passes (of SCHEME_STAGES) that each timestepping scheme takes. Only the current scheme's
+// are built, as each adds to the time before a freshly loaded simulation can start.
+const STAGES_OF_SCHEME = {
+  Euler: ["FE"],
+  AB2: ["AB2"],
+  Mid: ["Mid1", "Mid2"],
+  RK4: ["RK41", "RK42", "RK43", "RK44"],
+};
 
 /** Raised for WGSL that fails to compile, with the compiler's messages. */
 export class ShaderCompileError extends Error {
@@ -85,6 +93,11 @@ export class WebGPUBackend {
     this.blocking = true;
     this.slots = [];
     this.pipelines = {};
+    // The timestepping scheme in use, the latest shader parts given to setSimulation() and
+    // those the installed timestepping pipelines were built from.
+    this.scheme = "Euler";
+    this.simulationParts = null;
+    this.installedParts = null;
     this.encoder = null;
     // The compute pass dispatch() records into while nothing else is recorded, and the
     // pipeline last set on it.
@@ -101,6 +114,11 @@ export class WebGPUBackend {
     this.generations = {};
     this.requests = {};
     this.buildScheduled = false;
+    // Whether to start compiling the simulation's and initial conditions' kernels as soon as
+    // they're requested, rather than at the end of the task: for a page load, whose task is
+    // long. Kernels compiled early are kept, by their code, for the builds that need them.
+    this.eager = false;
+    this.earlyKernels = new Map();
     // The kinds whose latest build failed.
     this.failedBuilds = new Set();
     // The kinds whose latest build hasn't finished.
@@ -384,9 +402,20 @@ export class WebGPUBackend {
 
   /** Compiles WGSL, throwing a ShaderCompileError with the compiler's messages if it fails. */
   async compileModule(label, code) {
+    const module = this.createModule(label, code);
+    await this.checkModule(module, label, code);
+    return module;
+  }
+
+  // Starts compiling WGSL. Whether it compiles is only known from checkModule().
+  createModule(label, code) {
     // Kept for debugging (see the test hooks' shaderSources()).
     this.sources[label] = code;
-    const module = this.device.createShaderModule({ label, code });
+    return this.device.createShaderModule({ label, code });
+  }
+
+  // Throws a ShaderCompileError with the compiler's messages if a module failed to compile.
+  async checkModule(module, label, code) {
     const info = await module.getCompilationInfo();
     const errors = info.messages.filter((m) => m.type == "error");
     if (errors.length) {
@@ -396,7 +425,6 @@ export class WebGPUBackend {
         code,
       );
     }
-    return module;
   }
 
   /**
@@ -455,20 +483,48 @@ export class WebGPUBackend {
    * and returns it with what dispatch() needs to know about it.
    */
   async compile(label, code, formats) {
-    const module = await this.compileModule(label, code);
-    // A pipeline that can't be created rejects with why. (Not an error scope, which builds
-    // under way at once would share.)
-    let pipeline;
-    try {
-      pipeline = await this.device.createComputePipelineAsync({
+    const module = this.createModule(label, code);
+    // The pipeline is requested without waiting to hear whether the module compiled, as the
+    // answer can't arrive until the current task ends. One that can't be created rejects with
+    // why. (Not an error scope, which builds under way at once would share.)
+    const [checked, created] = await Promise.allSettled([
+      this.checkModule(module, label, code),
+      this.device.createComputePipelineAsync({
         label,
         layout: this.layout(formats).pipelineLayout,
         compute: { module, entryPoint: "main" },
-      });
-    } catch (error) {
-      throw new ShaderCompileError(label, [error.message], code);
+      }),
+    ]);
+    // The compiler's messages say more than the pipeline's error.
+    if (checked.status == "rejected") throw checked.reason;
+    if (created.status == "rejected")
+      throw new ShaderCompileError(label, [created.reason.message], code);
+    return { pipeline: created.value, formats, G: formats.length };
+  }
+
+  // Starts compiling the kernel that generate() returns as [label, code, formats] (or null for
+  // none), if eager.
+  compileEarly(generate) {
+    if (!this.eager) return;
+    let args;
+    try {
+      args = generate();
+    } catch {
+      // Code that can't be generated is reported by the build itself.
+      return;
     }
-    return { pipeline, formats, G: formats.length };
+    if (!args) return;
+    const key = args.join("\n");
+    if (this.earlyKernels.has(key)) return;
+    const kernel = this.compile(...args);
+    // Likewise, a failure is reported by the build that uses the kernel, if any does.
+    kernel.catch(() => {});
+    this.earlyKernels.set(key, kernel);
+  }
+
+  // As compile(), but using the kernel compiled early from the same code, if there is one.
+  compileOnce(...args) {
+    return this.earlyKernels.get(args.join("\n")) ?? this.compile(...args);
   }
 
   // Requests a build of the given kind of pipeline(s). Builds are deferred to the end of the
@@ -516,6 +572,7 @@ export class WebGPUBackend {
         );
       } finally {
         this.compiling--;
+        if (!this.eager && this.compiling == 0) this.earlyKernels.clear();
       }
       if (installed) this.onInstalled?.();
     })();
@@ -530,7 +587,9 @@ export class WebGPUBackend {
       this.compiling == 0 &&
       !SIMULATION_BUILDS.some((kind) => this.failedBuilds.has(kind)) &&
       this.slots.length > 0 &&
-      SCHEME_STAGES.every((type) => this.fitsState(this.pipelines[type]))
+      STAGES_OF_SCHEME[this.scheme].every((type) =>
+        this.fitsState(this.pipelines[type]),
+      )
     );
   }
 
@@ -569,39 +628,81 @@ export class WebGPUBackend {
   }
 
   /**
-   * Builds the timestepping pipelines.
+   * Builds the timestepping pipelines of the given scheme (see setScheme for the others).
    * @param {import("./sim_wgsl.js").SimShaderParts} parts
+   * @param {string} [scheme] - As for timestep(), by default the current one.
    */
-  setSimulation(parts) {
-    parts = this.sized(parts);
+  setSimulation(parts, scheme = this.scheme) {
+    this.scheme = scheme;
+    this.simulationParts = this.sized(parts);
     this.setClamping(parts.clamp);
+    this.buildSimulation();
+  }
+
+  /**
+   * Sets the timestepping scheme, building its pipelines if they haven't been since the
+   * simulation was last set. Until they're built, isReady() is false.
+   * @param {string} scheme - As for timestep().
+   */
+  setScheme(scheme) {
+    if (scheme == this.scheme) return;
+    this.scheme = scheme;
+    if (this.simulationParts && this.missingStages().length)
+      this.buildSimulation();
+  }
+
+  // The current scheme's passes without a pipeline built from the latest shader parts.
+  missingStages() {
+    const built = this.installedParts == this.simulationParts;
+    return STAGES_OF_SCHEME[this.scheme].filter(
+      (type) => !built || !this.pipelines[type],
+    );
+  }
+
+  // Requests a build of the current scheme's missing pipelines.
+  buildSimulation() {
+    const parts = this.simulationParts;
+    const kernel = (type) => [
+      `timestep ${type}`,
+      timestepShader(type, parts),
+      parts.formats,
+    ];
+    // The blocked kernel, if there's to be one with these stages. Only Forward Euler's steps
+    // can be blocked.
+    const planFor = (stages) =>
+      stages.includes("FE") &&
+      blockingPlan(parts, this.device.limits.maxComputeWorkgroupStorageSize);
+    const blockedKernel = (plan) => [
+      "timestep FE (blocked)",
+      blockedTimestepShader(parts, plan),
+      parts.formats,
+    ];
+    if (this.eager) {
+      const stages = this.missingStages();
+      stages.forEach((type) => this.compileEarly(() => kernel(type)));
+      this.compileEarly(() => {
+        const plan = planFor(stages);
+        return plan ? blockedKernel(plan) : null;
+      });
+    }
     this.requestBuild(
       "simulation",
       async () => {
         const pipelines = {};
-        const plan = blockingPlan(
-          parts,
-          this.device.limits.maxComputeWorkgroupStorageSize,
-        );
+        const stages = this.missingStages();
+        const plan = planFor(stages);
         await Promise.all([
-          ...SCHEME_STAGES.map(async (type) => {
-            pipelines[type] = await this.compile(
-              `timestep ${type}`,
-              timestepShader(type, parts),
-              parts.formats,
-            );
+          ...stages.map(async (type) => {
+            pipelines[type] = await this.compileOnce(...kernel(type));
           }),
           (async () => {
+            if (!stages.includes("FE")) return;
             // Optional: if the blocked kernel fails (e.g. it needs more of the GPU than a
             // driver can give one workgroup), steps are taken unblocked. Any error in the
             // equations themselves fails the kernels above too.
             try {
               pipelines.FEBlocked = plan && {
-                ...(await this.compile(
-                  "timestep FE (blocked)",
-                  blockedTimestepShader(parts, plan),
-                  parts.formats,
-                )),
+                ...(await this.compileOnce(...blockedKernel(plan))),
                 plan,
               };
             } catch (error) {
@@ -616,14 +717,21 @@ export class WebGPUBackend {
         return () => {
           // Steps already requested are taken with the pipelines they were requested with.
           this.settle();
+          // Other schemes' pipelines are kept only if they're of the same simulation.
+          if (this.installedParts != parts) this.discardSimulation();
+          this.installedParts = parts;
           Object.assign(this.pipelines, pipelines);
         };
       },
-      () => {
-        for (const type of [...SCHEME_STAGES, "FEBlocked"])
-          delete this.pipelines[type];
-      },
+      () => this.discardSimulation(),
     );
+  }
+
+  // Removes every timestepping pipeline.
+  discardSimulation() {
+    this.installedParts = null;
+    for (const type of [...SCHEME_STAGES, "FEBlocked"])
+      delete this.pipelines[type];
   }
 
   // Shader parts with the workgroup size that dispatch() dispatches with.
@@ -634,11 +742,14 @@ export class WebGPUBackend {
   // Builds pipelines[kind] from the WGSL shader(parts), or sets it to null if parts is null.
   buildKernel(kind, label, shader, parts) {
     if (parts) parts = this.sized(parts);
+    const kernel = () => [label, shader(parts), parts.formats];
+    // The brush isn't needed to start.
+    if (parts && kind != "draw") this.compileEarly(kernel);
     this.requestBuild(
       kind,
       async () => {
         const pipeline = parts
-          ? await this.compile(label, shader(parts), parts.formats)
+          ? await this.compileOnce(...kernel())
           : null;
         return () => (this.pipelines[kind] = pipeline);
       },

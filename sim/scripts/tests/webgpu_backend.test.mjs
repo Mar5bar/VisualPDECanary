@@ -53,6 +53,159 @@ test("WebGPUBackend: if only the blocked timestep kernel fails to build, steps a
   assert.equal(backend.pipelines.FEBlocked, null);
 });
 
+test("WebGPUBackend builds only the current scheme's pipelines, and others once they're used", async () => {
+  globalThis.GPUBufferUsage ??= new Proxy({}, { get: () => 1 });
+  globalThis.GPUTextureUsage ??= new Proxy({}, { get: () => 1 });
+  globalThis.GPUShaderStage ??= new Proxy({}, { get: () => 1 });
+  const { WebGPUBackend } = await import("../RD/webgpu/webgpu_backend.js");
+  const stub = () => ({ destroy() {}, createView() { return {}; } });
+  const device = new Proxy(
+    {
+      queue: { writeBuffer() {}, writeTexture() {}, submit() {} },
+      limits: { maxComputeWorkgroupStorageSize: 32768 },
+    },
+    { get: (target, key) => (key in target ? target[key] : () => stub()) },
+  );
+  const backend = new WebGPUBackend(device);
+  let compiled = [];
+  let fail = false;
+  backend.compile = async (label, code, formats) => {
+    if (fail) throw new Error("no");
+    compiled.push(label.replace("timestep ", ""));
+    return { pipeline: { label }, formats, G: formats.length };
+  };
+  const built = async () => {
+    await backend.whenReady();
+    const labels = compiled.sort();
+    compiled = [];
+    return labels;
+  };
+  const parts = {
+    numGroups: 1,
+    formats: ["r32float"],
+    clamp: [[true, false]],
+    paramNames: [],
+    minX: "0.0",
+    minY: "0.0",
+    twoD: true,
+    timescales: "vec4(1.0, 1.0, 1.0, 1.0)",
+    timescalesGroup1: "vec4(1.0, 1.0, 1.0, 1.0)",
+    bot: Object.fromEntries(["FE", "AB2", "Mid1", "Mid2", "RK41", "RK42", "RK43", "RK44"].map((t) => [t, ""])),
+    middle: "result = vec4(0.0, 0.0, 0.0, 0.0); }",
+  };
+  backend.resize(4, 4, 1);
+  backend.setSimulation(parts, "Euler");
+  assert.deepEqual(await built(), ["FE"]);
+  assert.ok(backend.isReady());
+  // Changing scheme builds what it needs, and isn't ready until then.
+  backend.setScheme("RK4");
+  assert.ok(!backend.isReady());
+  assert.deepEqual(await built(), ["RK41", "RK42", "RK43", "RK44"]);
+  assert.ok(backend.isReady());
+  // Changing back reuses what's built.
+  backend.setScheme("Euler");
+  assert.ok(backend.isReady());
+  assert.deepEqual(await built(), []);
+  // A scheme changed while building supersedes it.
+  backend.setSimulation({ ...parts }, "Euler");
+  backend.setScheme("Mid");
+  assert.deepEqual(await built(), ["Mid1", "Mid2"]);
+  assert.ok(backend.isReady());
+  // Pipelines of the simulation before aren't used.
+  assert.ok(!backend.pipelines.FE && !backend.pipelines.RK41);
+  backend.setScheme("Euler");
+  assert.deepEqual(await built(), ["FE"]);
+  // A failed build leaves nothing to run, and changing scheme tries again.
+  fail = true;
+  backend.setScheme("AB2");
+  await built();
+  assert.ok(!backend.isReady() && !backend.pipelines.FE);
+  fail = false;
+  backend.setScheme("Euler");
+  assert.deepEqual(await built(), ["FE"]);
+  assert.ok(backend.isReady());
+});
+
+test("WebGPUBackend, when eager, compiles each distinct kernel once, as soon as it's requested", async () => {
+  globalThis.GPUBufferUsage ??= new Proxy({}, { get: () => 1 });
+  globalThis.GPUTextureUsage ??= new Proxy({}, { get: () => 1 });
+  globalThis.GPUShaderStage ??= new Proxy({}, { get: () => 1 });
+  const { WebGPUBackend } = await import("../RD/webgpu/webgpu_backend.js");
+  const stub = () => ({ destroy() {}, createView() { return {}; } });
+  const requested = [];
+  let failing = null;
+  const device = new Proxy(
+    {
+      queue: { writeBuffer() {}, writeTexture() {}, submit() {} },
+      limits: { maxComputeWorkgroupStorageSize: 32768 },
+      createShaderModule: ({ label }) => ({
+        getCompilationInfo: async () => ({
+          messages: label == failing ? [{ type: "error", lineNum: 1, linePos: 2, message: "unresolved value 'zzz'" }] : [],
+        }),
+      }),
+      createComputePipelineAsync: async ({ label }) => {
+        requested.push(label);
+        if (label == failing) throw new Error("invalid module");
+        return { label };
+      },
+    },
+    { get: (target, key) => (key in target ? target[key] : () => stub()) },
+  );
+  const backend = new WebGPUBackend(device);
+  const errors = [];
+  backend.onBuildError = (kind, error) => errors.push([kind, error.message]);
+  const parts = {
+    numGroups: 1,
+    formats: ["r32float"],
+    clamp: [[true, false]],
+    paramNames: [],
+    minX: "0.0",
+    minY: "0.0",
+    twoD: true,
+    timescales: "vec4(1.0, 1.0, 1.0, 1.0)",
+    timescalesGroup1: "vec4(1.0, 1.0, 1.0, 1.0)",
+    bot: { FE: "" },
+    middle: "result = vec4(0.0, 0.0, 0.0, 0.0); }",
+    body: "float u = 0.0; float v = 0.0; float w = 0.0; float q = 0.0;",
+  };
+  backend.resize(4, 4, 1);
+  backend.eager = true;
+  backend.setSimulation(parts, "Euler");
+  backend.setClear(parts);
+  // Requested before the task ends.
+  assert.deepEqual(requested, ["timestep FE", "clear"]);
+  backend.setSimulation({ ...parts }, "Euler");
+  backend.eager = false;
+  await backend.whenReady();
+  assert.deepEqual(requested, ["timestep FE", "clear"]);
+  assert.ok(backend.isReady() && backend.canClear());
+  assert.equal(backend.earlyKernels.size, 0);
+  // Later builds wait for the end of the task, as before.
+  backend.setSimulation({ ...parts }, "Euler");
+  assert.equal(requested.length, 2);
+  await backend.whenReady();
+  assert.equal(requested.length, 3);
+  // In 1D, the blocked kernel is started early too, and used.
+  requested.length = 0;
+  backend.eager = true;
+  backend.setSimulation({ ...parts, twoD: false }, "Euler");
+  backend.eager = false;
+  assert.deepEqual(requested, ["timestep FE", "timestep FE (blocked)"]);
+  await backend.whenReady();
+  assert.equal(requested.length, 2);
+  assert.ok(backend.pipelines.FEBlocked.plan);
+  // A kernel that fails early is reported once, with the compiler's own message.
+  failing = "timestep FE";
+  backend.eager = true;
+  backend.setSimulation({ ...parts }, "Euler");
+  backend.eager = false;
+  await backend.whenReady();
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0][0], "simulation");
+  assert.match(errors[0][1], /unresolved value 'zzz'/);
+  assert.ok(!backend.isReady());
+});
+
 test("WebGPUBackend.setParams submits work already recorded before writing new values", async () => {
   globalThis.GPUBufferUsage ??= new Proxy({}, { get: () => 1 });
   globalThis.GPUTextureUsage ??= new Proxy({}, { get: () => 1 });
