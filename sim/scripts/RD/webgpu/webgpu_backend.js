@@ -748,9 +748,7 @@ export class WebGPUBackend {
     this.requestBuild(
       kind,
       async () => {
-        const pipeline = parts
-          ? await this.compileOnce(...kernel())
-          : null;
+        const pipeline = parts ? await this.compileOnce(...kernel()) : null;
         return () => (this.pipelines[kind] = pipeline);
       },
       () => delete this.pipelines[kind],
