@@ -267,7 +267,7 @@ Toggle lighting effects, which adds reflections and shadows to the solution. Thi
 
 ### Overlay <a class="anchor" id='overlay'>
 
-Toggle the display of an overlay. The expression, colour, and threshold used in displaying the overlay can be specified in the **Overlay** menu that appears when the overlay is enabled.
+Toggle the display of an overlay. The expression, colour, and threshold used in displaying the overlay (or, for line plots, its thickness and line style) can be specified in the **Overlay** menu that appears when the overlay is enabled.
 
 - #### Colour
 
@@ -279,6 +279,12 @@ Toggle the display of an overlay. The expression, colour, and threshold used in 
 
 - #### Threshold
   Set the relative numerical threshold, between 0 and 1, within which the zero set will be detected. Smaller values result in more precise, thinner curves. Larger values may be needed to detect curves in large spatial domains or for expressions that vary rapidly in space. Under the hood, VisualPDE checks if a given pixel is in the zero set to within this threshold.
+
+- #### Thickness
+  For line plots, the thickness of the overlaid line relative to the default. Must be a numerical value.
+
+- #### Line style
+  For line plots, the style of the overlaid line: solid, dotted, dashed, or loosely dashed (dashed, with more space between the dashes). Dots and dashes scale with the **Thickness** of the line.
 
 ### 3D options <a class="anchor" id='3d-options'>
 
@@ -413,9 +419,11 @@ VisualPDE allows you to interact directly with simulations via a brush by simply
 
 ### Timestepping <a class="anchor" id='timestepping'>
 
-- #### Steps/frame
+- #### Steps/frame <a class="anchor" id='steps-frame'>
 
-  Set how many timesteps will be performed every time your browser requests a frame from VisualPDE. This setting effectively allows you to speed up/slow down the simulation without altering the timestep, though large values may cause some stuttering on some devices. Must be a numerical value.
+  Set how many timesteps will be performed every time your browser requests a frame from VisualPDE. This setting effectively allows you to speed up/slow down the simulation without altering the timestep. Must be a numerical value. The slider goes up to 1000, and you can type values of up to 4000.
+
+  On WebGL, large values may cause some stuttering on some devices. On WebGPU, this sets the most timesteps per frame: if your device can't take that many and keep the display smooth, VisualPDE takes as many as it can, and shows that number here in muted italics (hover over it to see the number you set). Turn on [performance mode](#performance-mode) to always take the number you set.
 
 - #### Max FPS
 
@@ -437,8 +445,8 @@ VisualPDE allows you to interact directly with simulations via a brush by simply
 
   Set the simulation to be automatically paused when the time ($t$) passes a custom threshold (which can depend on user-defined parameters), which can be configured when this option is enabled. You can resume an auto-paused simulation by pressing {{ layout.play }}
 
-- #### Performance mode
-  Reduces the quality of the display in order to boost simulation performance. Different simulations and devices will benefit differently from this setting. On average, we see an increase of around 6fps on a Mac Mini M1 on the 'BenchmarkingFast' preset in 4K resolution.
+- #### Performance mode <a class="anchor" id='performance-mode'>
+  Reduces the quality of the display in order to boost simulation performance. Different simulations and devices will benefit differently from this setting. On average, we see an increase of around 6fps on a Mac Mini M1 on the 'BenchmarkingFast' preset in 4K resolution. On WebGPU, performance mode also always takes the number of [timesteps per frame](#steps-frame) you set, even if the display then stutters, rather than taking fewer to keep it smooth.
 
 ### Images <a class="anchor" id='images'>
 
@@ -518,9 +526,11 @@ VisualPDE supports checkpoints, which allow you to save the state of a simulatio
 
     ***Copy debug*** will copy a selection of configuration information to your clipboard (handy when reporting bugs).
 
-    ***Show stats*** will toggle the display of performance statistics in the lower left corner of the display. We use this to benchmark performance impacts of new features and optimisations.
+    ***Show stats*** will toggle the display of performance statistics in the lower left corner of the display: the frame rate, the rate at which simulated time passes ($\frac{\d t}{\d t}$), and the number of timesteps taken per second, which says how hard your device is working whatever the timestep. We use this to benchmark performance impacts of new features and optimisations.
 
     ***Antialias*** will toggle the use of antialiasing when displaying the simulation. Antialiasing in VisualPDE smooths out the jagged edges of displayed vector fields, though always causes a slight device-dependent performance loss. This is off by default for mobile devices, but can be overridden. Toggle requires a page reload.
+
+    ***WebGPU*** will switch the simulation between [WebGL](https://en.wikipedia.org/wiki/WebGL) and the newer [WebGPU](https://en.wikipedia.org/wiki/WebGPU), which can run simulations faster on devices that support it. Both give the same results, up to tiny differences in rounding. Toggling reloads the page, keeping your simulation. If WebGPU isn't available on your device, VisualPDE uses WebGL.
 
     ***Mixed strings*** will toggle the visibility of verbose strings associated with mixed boundary conditions. These are off by default, but can be useful for advanced cases such as simultaneously imposing Dirichlet and Neumann conditions.
 
@@ -568,6 +578,18 @@ I_TG(x, y + sin(u))
 First derivatives in space, accessed with `u_x`, `u_y`, ..., are computed using a central finite difference discretisation by default. By appending `f` or `b` to the subscript, such as `u_xf`, you can tell VisualPDE to use a forward or a backward difference, respectively. Forward differences sample the solution at increased $x$ (or $y$), whilst backward differences sample at decreased $x$ (or $y$). These specialised schemes can be used in [upwind schemes](https://en.wikipedia.org/wiki/Upwind_scheme) and often reduce numerical artefacts, but at the expense of typically larger numerical error.
 
 Forward and backward differences can also be computed with second-order numerical schemes by appending `2` to the subscript, though in general this will only respect Periodic boundary conditions in the direction of the derivative. This syntax can only be used in the [**Equations**](#edit) menu.
+
+#### Derivatives of expressions
+
+You can differentiate almost any expression by putting it in parentheses and appending `_x` or `_y`, such as `(u^2/2)_x` or `(D*u_x)_x`. Appending more letters takes more derivatives: `(u*v)_xx` is a second derivative in $x$, `(u*v)_xy` is a mixed derivative, and `(u)_xxx` is a third derivative. Derivatives can be nested to any depth, e.g. `(v*(u)_x)_y`, and work on functions such as `sin(u)_x` and on anything defined in **Substitutions**. Species have the shorthands `u_xy`, `u_xxx` and so on.
+
+Each derivative is a compact, second-order central difference over half a grid step either side, so that `(E)_x` is approximately $(E(x+\Delta x/2)-E(x-\Delta x/2))/\Delta x$, with the variables at $x \pm \Delta x/2$ taken as the average of the neighbouring nodes. This means that `(u)_x` and `(u)_xx` are exactly `u_x` and `u_xx`, and that terms such as `(D*u_x)_x` are discretised in conservative form, which is useful for nonlinear diffusion, for example, or Burgers' equation in the form `-(u^2/2)_x`.
+
+As for the species, appending `f` or `b` to a direction takes a forward or backward difference instead, such as `(E)_xf`, which is $(E(x+\Delta x)-E(x))/\Delta x$, and `(E)_xb`, which is $(E(x)-E(x-\Delta x))/\Delta x$, so that `(u)_xf` is exactly `u_xf`. These can be used to [upwind](https://en.wikipedia.org/wiki/Upwind_scheme) conservative terms, such as writing Burgers' equation as `-(u^2/2)_xb` when $u$ is positive, or as `-(max(u,0)^2/2)_xb - (min(u,0)^2/2)_xf` when $u$ can take either sign. They can be combined with other directions, as in `(E)_xby`, and appending `f2` or `b2` gives the second-order one-sided differences of `u_xf2` and `u_xb2`.
+
+In the **Equations** menu, boundary conditions are respected by derivatives of expressions: values beyond the boundary are taken from the boundary conditions, by reflection for Neumann and Robin conditions, for example. This includes domains defined by an indicator function, where the boundary is the 'staircase' of nodes nearest to it, as for the other terms in the equations, so derivatives of high order may be less accurate near curved boundaries. Elsewhere (e.g. in **Expression**, **Overlay** and **Probe**), values beyond non-periodic boundaries are extrapolated. Derivatives of expressions that involve the unknowns can't be used in diffusion coefficients, boundary conditions, timescales or initial conditions, though derivatives of functions of $x$ and $y$ alone can be used anywhere. Random quantities, such as `RAND`, can't be differentiated.
+
+For example, you could write the [Cahn–Hilliard equation](/sim/?preset=CahnHilliard) with just one species, instead of the extra algebraic species used in that preset, by defining `mu = r*(u^3-u) - epsilon*((u)_xx + (u)_yy)` in **Substitutions** and setting the reaction term to `(mu)_xx + (mu)_yy` (with periodic boundary conditions). This is handy, though it can run a bit slower than using an algebraic species, especially with mixed derivatives like `(u)_xy`. Be careful with boundary conditions other than periodic: with this shortcut you can only set conditions on `u` itself, not on things like `mu`, so the results near the boundaries might not be what you expect.
 
 ### Special functions <a class="anchor" id='special-functions'>
 

@@ -65,6 +65,10 @@ import {
   RDShaderGhostY,
   RDShaderMain,
   clampSpeciesToEdgeShader,
+  addStencilPoints,
+  stencilClosure,
+  extraStencilPoints,
+  extendedGhostShader,
   globalIntegralShader,
   globalIntegralShaderMRT,
   RDShaderTopMRT,
@@ -72,6 +76,7 @@ import {
   RDShaderUpdateNormalMRT,
   RDShaderUpdateCrossMRT,
   RDShaderBotMRT,
+  SCHEME_STAGES,
 } from "./simulation_shaders.js";
 import { randShader, randNShader } from "../rand_shader.js";
 import {
@@ -111,6 +116,19 @@ import {
   MAX_SPECIES_SUPPORTED,
 } from "./species_config.js";
 import { auxiliary_GLSL_funs } from "../auxiliary_GLSL_funs.js";
+import {
+  containsDerivatives,
+  expandDerivatives,
+  DerivativeError,
+  hasStencilTokens,
+  nodeTokenOffsets,
+  resolveStencilTokens,
+  stencilName,
+  stateStencilShader,
+  findDerivativeGroups,
+  outsideTests,
+  SPECIES_SUFFIX_PATTERN,
+} from "./derivatives.js";
 import * as THREE from "../three.module.min.js";
 import { OrbitControls } from "../OrbitControls.js";
 import { Line2 } from "../lines/Line2.js";
@@ -129,6 +147,67 @@ import {
 import { closestMatch } from "../../../assets/js/closest-match.js";
 import { Stats } from "../stats.min.js";
 import { createWelcomeTour } from "./tours.js";
+import {
+  modulo,
+  replaceStrAtIndex,
+  removeWhitespace,
+  removeExtraWhitespace,
+  isEmptyString,
+  capitaliseFirstLetter,
+  getDuplicates,
+  sortObject,
+  diffObjects,
+  shortestStringNum,
+  lerp,
+  lerpArrays,
+  median,
+  sameValues,
+  formatLabelNum,
+  formatLabels,
+  formatStepRate,
+  computeColourBrightness,
+  highlightStringinString,
+} from "./utils.js";
+import {
+  alternateBrackets,
+  replaceBinOperator,
+  replaceGauss,
+  replaceBump,
+  replaceSymbolsInStr,
+  removeEvalAt,
+  canonicalizeIntExpr,
+  parseNamedDefinition,
+  serializeDefinitions,
+  checkForCyclicDependencies,
+  resolveDependentDefinitions,
+  expandDependentExpressions,
+  replaceFunctionInTeX,
+  partialDerivativeTEX,
+  replaceUserDefDiff,
+  replaceUserDefReac,
+  sortBCsString,
+} from "./expressions.js";
+import {
+  enableImageLookupInShader,
+  nonConstantDiffusionEvaluateInSpaceStr,
+  groupifyShaderStr,
+  shaderOutsideHelperFunctions,
+  setEqualYDiffusionCoefficientsShader,
+} from "./shader_strings.js";
+import { WebGPUBackend, undefinedName } from "./webgpu/webgpu_backend.js";
+import { WebGPUDisplay } from "./webgpu/display.js";
+import { Readback } from "./webgpu/readback.js";
+import { stateFormats, workgroupSizeFor, parseWorkgroupSize } from "./webgpu/sim_wgsl.js";
+import { POST_VALUES, DISPLAY_VALUES } from "./webgpu/display_wgsl.js";
+import {
+  shouldTryWebGPU,
+  createWebGPUDevice,
+  recordWebGPUFailure,
+  requestWebGLOnce,
+  webGPUFailureReason,
+  storedBackendChoice,
+  storeBackendChoice,
+} from "./webgpu/backend_select.js";
 
 if (expandingOptionsInProgress) {
   let checkIfOptionsLoaded = setInterval(() => {
@@ -144,13 +223,65 @@ if (expandingOptionsInProgress) {
 async function VisualPDE(url) {
   let canvas, gl, manualInterpolationNeeded, camCanvas;
   let camera, simCamera, scene, simScene, renderer, aspectRatio, controls;
+  // The WebGPU backend, if this page is running on WebGPU (see webgpu/backend_select.js);
+  // null on WebGL. Functions that touch the GPU delegate to it when it's set.
+  let gpuBackend = null,
+    // Its display, made alongside it in init(). Test gpuBackend to ask whether on WebGPU.
+    gpuDisplay = null,
+    // Set once the page is reloading (see reloadPreservingSimulation), as nothing should
+    // start in the meantime.
+    isReloading = false,
+    // The readbacks of the integral display, line plot and arrows on WebGPU.
+    gpuIntegralReadback = new Readback(),
+    gpuLineReadback = new Readback(),
+    gpuArrowReadback = new Readback(),
+    // Counts resets of the state and the probe, so that readbacks under way then are dropped.
+    gpuReadbackGeneration = 0,
+    // Whether a reset's clearing of the WebGPU state is waiting for pipelines to be built
+    // (see clearTextures), until when the state is the one being replaced.
+    gpuClearPending = false,
+    // Why the initial conditions last failed to build, until a reset reports it.
+    gpuClearError = null,
+    // Whether the colour range is to be snapped to the next range found (see
+    // setColourRangeSnap).
+    gpuSnapPending = false,
+    // The size, in pixels, at which WebGPU draws (see setDefaultRenderSize).
+    gpuRenderSize = new THREE.Vector2(1, 1),
+    // Every error raised since the test hooks last loaded something (see initTestHooks).
+    testErrors = [],
+    gpuAdapterInfo = null,
+    gpuParamNames = [],
+    // The number of animation frames whose WebGPU work the GPU hasn't finished (see animate).
+    gpuFramesInFlight = 0,
+    // WebGPU frame pacing (see paceGpuFrame): the display refreshes per frame, the refreshes
+    // since the last frame, recent gaps between animation frames, the last animation frame's
+    // time, the refresh period they give, and the time per frame (smoothed) on the CPU,
+    // recording it, and on the GPU, if it can time it.
+    gpuFrameInterval = 1,
+    gpuRefreshesWaited = 0,
+    gpuRefreshGaps = [],
+    gpuLastAnimationFrame = null,
+    gpuRefreshPeriod = 0,
+    gpuFrameCpuTime = 0,
+    gpuFrameTime = 0,
+    // The timesteps per frame WebGPU takes for a smooth display, at most numTimestepsPerFrame
+    // (see gpuStepsPerFrame), the costs of recent frames that took them, the frames held
+    // back since as two were in flight, and the fewest steps per frame seen to hold frames
+    // back, with when.
+    gpuSmoothSteps = null,
+    gpuStepCosts = [],
+    gpuFramesHeld = 0,
+    gpuHeldSteps = Infinity,
+    gpuHeldTime = 0;
+  // The edge clamping the WebGPU display kernels were last built with (see setRDEquations).
+  let gpuDisplayClamp = null;
+  // Which edges were periodic for each species when the shaders reading the state directly
+  // were last built (see setRDEquations).
+  let stateStencilEdges = null;
   let simTextures = [],
-    // Only allocated once numGroups(options.numSpecies)>1 (i.e. numSpecies>4). Each entry is
-    // a THREE.WebGLMultipleRenderTargets holding one colour attachment per texture group, so
-    // that a single Forward-Euler MRT pass can write every group's species in one render call.
-    // simTextures (above) stays exactly as it is today and is what's used whenever
-    // numGroups===1, so the <=4-species code path/performance is completely unaffected by
-    // this array ever existing. See species_config.js and the Stage 3 upgrade notes.
+    // Used in place of simTextures once numGroups(options.numSpecies)>1 (i.e. numSpecies>4).
+    // Each entry is a THREE.WebGLMultipleRenderTargets with one attachment per texture group,
+    // so that one pass can update every species.
     mrtSimTextures = [],
     postTexture,
     interpolationTexture,
@@ -226,7 +357,6 @@ async function VisualPDE(url) {
     crossDiffusionToggle,
     boundaryConditionsFolder,
     initialConditionsFolder,
-    // variablesAndParamsFolder,
     editViewFolder,
     viewFeatureToggles,
     linesAnd3DFolder,
@@ -234,7 +364,9 @@ async function VisualPDE(url) {
     threeDFolderButton,
     vectorFieldFolder,
     devFolder,
-    selectedEntries = new Set();
+    selectedEntries = new Set(),
+    // Folders wired up by setOnFolderTapToggle - see syncFolderTapHighlights.
+    tapToggledFolders = [];
   let texHighlightGeneration = 0;
   let isRunning,
     isSuspended = false,
@@ -276,6 +408,9 @@ async function VisualPDE(url) {
     rate,
     lastT,
     lastTime,
+    // The timesteps taken, and how many there had been when the rate was last measured.
+    stepsTaken = 0,
+    lastStepsTaken = 0,
     seed = performance.now(),
     updatingAlgebraicSpecies = false,
     optimisationDelay = 4000,
@@ -305,6 +440,8 @@ async function VisualPDE(url) {
     domainHeight,
     maxDim,
     maxTexSize,
+    // On WebGPU, the most nodes a grid can have (see init).
+    maxGpuNodes = Infinity,
     canvasWidth,
     canvasHeight,
     usingLowResDomain = true,
@@ -337,11 +474,7 @@ async function VisualPDE(url) {
   const llmURL =
     "https://gemini.google.com/gem/1mJ4572e1TJwEHcaYDst0_9keZkx78-zn";
   const defaultPreset = "GrayScott";
-  // Species 5-8 have no natural single-letter mnemonic like u/v/w/q, so they use numeric
-  // suffixes, consistent with the existing diffusionStr_i_j/reactionStr_i field-naming
-  // convention. These four arrays are extended by appending only (indices 0-3 are untouched)
-  // so that every existing index-based/sliced-by-numSpecies consumer keeps working
-  // identically for numSpecies<=4. See species_config.js and the Stage 1 upgrade plan.
+  // Species 5-8 have no natural single letter like u/v/w/q, so they use numeric suffixes.
   const defaultSpecies = ["u", "v", "w", "q", "u5", "u6", "u7", "u8"];
   const defaultReactions = [
     "UFUN",
@@ -353,9 +486,6 @@ async function VisualPDE(url) {
     "UFUN7",
     "UFUN8",
   ];
-  // NB: controllers/regexes for TU5-TU8 don't exist until the GUI/TeX stages of the upgrade
-  // land, so consumers that iterate this array and look up a controller/regex by tag must
-  // guard against a missing entry (see the timescaleTags.forEach call sites below).
   const timescaleTags = ["TU", "TV", "TW", "TQ", "TU5", "TU6", "TU7", "TU8"];
   const placeholderSp = [
     "VARIABLE1",
@@ -386,16 +516,15 @@ async function VisualPDE(url) {
     brushActionVals = ["replace", "add", "smoothreplace", "smoothadd"];
   let equationType, algebraicV, algebraicW, algebraicQ;
   // Algebraic-species flags for species 5-8 (0-based indices 4-7), computed in
-  // setAlgebraicVarsFromOptions(). Species 1-4 continue to use algebraicV/W/Q above,
-  // unchanged - this only covers indices not already handled by those.
+  // setAlgebraicVarsFromOptions(). Species 1-4 use algebraicV/W/Q.
   let algebraicSpeciesFlags = {};
   let takeAScreenshot = false,
     mediaRecorder,
     videoChunks;
   let buffer,
     stateBuffer,
-    // Group 1 (species 5-8) counterpart of stateBuffer, populated by getRawState() only
-    // once numGroups(numSpecies)>1 - see the 8-species upgrade's Stage 11.5 notes.
+    // Group 1 (species 5-8) counterpart of stateBuffer, populated by getRawState() once
+    // numGroups(numSpecies)>1.
     stateBufferGroup1,
     postBuffer,
     bufferFilled = false;
@@ -554,20 +683,24 @@ async function VisualPDE(url) {
       );
     } else if (/undeclared identifier/.test(errorStr)) {
       // If an identifier is undeclared, extract it and offer to add it as a parameter.
-      let undeclaredVar = errorStr.match(/'([^']+)'/)[1];
-      throwError(
-        "Unknown symbol: '" +
-          undeclaredVar +
-          "'. Click <a href='/user-guide/FAQ#undeclared' target='blank'>here</a> for more information.",
-        "Add " + undeclaredVar + " as parameter",
-        () => {
-          addKineticParameterAfterError(undeclaredVar);
-        },
-      );
+      throwUnknownSymbolError(errorStr.match(/'([^']+)'/)[1]);
     } else {
       throwError(errorStr + ".");
     }
   };
+
+  // Reports a symbol in an expression that isn't defined, offering to add it as a parameter.
+  function throwUnknownSymbolError(name) {
+    throwError(
+      "Unknown symbol: '" +
+        name +
+        "'. Click <a href='/user-guide/FAQ#undeclared' target='blank'>here</a> for more information.",
+      "Add " + name + " as parameter",
+      () => {
+        addKineticParameterAfterError(name);
+      },
+    );
+  }
 
   // Check URL for any specified options.
   // Take the URL stored as a string in url (if it exists) and get the search parameters
@@ -646,6 +779,43 @@ async function VisualPDE(url) {
 
   // Load default options.
   loadOptions({ preset: "default", isInitialLoad: true });
+
+  // Set up WebGPU if it's been asked for and is available, otherwise stay on WebGL.
+  if (shouldTryWebGPU(params)) {
+    try {
+      const { device, adapterInfo } = await createWebGPUDevice({
+        // For testing: only the limits every device supports.
+        minimalLimits: params.get("webgpuLimits") == "default",
+      });
+      gpuBackend = new WebGPUBackend(device, {
+        // By the GPU's vendor, unless given (e.g. ?webgpuWorkgroup=8x8, to measure another).
+        workgroupSize:
+          parseWorkgroupSize(params.get("webgpuWorkgroup"), device.limits) ??
+          workgroupSizeFor(adapterInfo.vendor),
+      });
+      gpuBackend.onBuildError = onGpuBuildError;
+      // Pipelines build asynchronously, so a change made while paused (e.g. to the plotted
+      // expression) is drawn once its pipeline is ready, as WebGL draws it straight away.
+      gpuBackend.onInstalled = () => {
+        // A reset waiting for pipelines that failed to build (e.g. a typo, since fixed) has
+        // its clear made now they've built, which draws.
+        if (gpuClearPending && gpuBackend.canClear()) clearTextures();
+        else renderIfNotRunning();
+      };
+      // For testing: take every Forward Euler step in its own pass.
+      if (params.get("webgpuBlocking") == "off") gpuBackend.blocking = false;
+      gpuAdapterInfo = adapterInfo;
+      device.lost.then((info) => {
+        if (info.reason == "destroyed") return;
+        console.error("WebGPU device lost (" + info.reason + "): " + info.message);
+        // Fall back to WebGL for the rest of the session.
+        fallBackToWebGL("WebGPU device lost: " + info.message, true);
+      });
+    } catch (error) {
+      console.warn("Using WebGL, as WebGPU is unavailable: " + error.message);
+      recordWebGPUFailure(error.message);
+    }
+  }
 
   // Initialise simulation and GUI.
   init();
@@ -931,7 +1101,9 @@ async function VisualPDE(url) {
   if (
     (!isReturningUser() || (viewFullWelcome && !seenFullWelcomeUser())) &&
     options.preset != "Banner" &&
-    !(logo_only || cleanDisplay)
+    !(logo_only || cleanDisplay) &&
+    // Automated tests (see initTestHooks) can't dismiss the popup.
+    !params.has("testHooks")
   ) {
     pauseSim();
     let noButtonId = "welcome_no";
@@ -1108,6 +1280,9 @@ async function VisualPDE(url) {
   isLoading = false;
   resetSim();
   animate();
+  // The test hooks aren't installed on a page that's about to reload, so that tests wait for
+  // the reloaded page instead.
+  if (params.has("testHooks") && !isReloading) initTestHooks();
   if (options.captureWebcam) {
     // Show the webcam access pane.
     $("#webcam_access").show();
@@ -1118,14 +1293,20 @@ async function VisualPDE(url) {
     });
   }
 
-  // Monitor the rate at which time is being increased in the simulation.
+  // Monitor the rate at which time is being increased in the simulation, and the timesteps
+  // taken to do so, which say how hard the device is working whatever the timestep.
   setInterval(function () {
-    rate = (1e3 * (uniforms.t.value - lastT)) / (performance.now() - lastTime);
+    const elapsed = performance.now() - lastTime;
+    rate = (1e3 * (uniforms.t.value - lastT)) / elapsed;
+    const stepRate = (1e3 * (stepsTaken - lastStepsTaken)) / elapsed;
     lastT = uniforms.t.value;
+    lastStepsTaken = stepsTaken;
     lastTime = performance.now();
     if (options.showStats) {
       document.getElementById("rateOfProgressValue").innerHTML =
         rate.toPrecision(2) + "/s";
+      document.getElementById("stepRateValue").innerHTML =
+        formatStepRate(stepRate) + " steps/s";
     }
   }, 1000);
 
@@ -1159,12 +1340,17 @@ async function VisualPDE(url) {
       : !onMobile() && devicePixelRatio < 3;
     localOpts.antialias = antialias;
 
-    // Create a renderer.
+    // Create a renderer. On WebGPU, the page's canvas shows WebGPU's display instead, and
+    // three.js renders off screen: it then only provides the scene's maths and the rarely
+    // used WebGL code paths that WebGPU doesn't replace.
+    if (gpuBackend) gpuDisplay = new WebGPUDisplay(gpuBackend, canvas, antialias);
+    // On WebGPU, its canvas is never shown, so it's kept small (see setDefaultRenderSize),
+    // without the memory antialiasing and a preserved drawing buffer need.
     renderer = new THREE.WebGLRenderer({
-      canvas: canvas,
-      preserveDrawingBuffer: true,
+      canvas: gpuBackend ? document.createElement("canvas") : canvas,
+      preserveDrawingBuffer: !gpuBackend,
       powerPreference: "high-performance",
-      antialias: antialias,
+      antialias: antialias && !gpuBackend,
       alpha: true,
       premultipliedAlpha: false,
       stencilBuffer: false,
@@ -1172,6 +1358,15 @@ async function VisualPDE(url) {
     renderer.autoClear = false;
     gl = renderer.getContext();
     maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    // On WebGPU, the state's textures must fit the device's limits too, as must the buffers
+    // holding a vec4f per node (post-processed values, fields being summed).
+    if (gpuBackend) {
+      const limits = gpuBackend.limits;
+      maxTexSize = Math.min(maxTexSize, limits.maxTextureDimension2D);
+      maxGpuNodes = Math.floor(
+        Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) / 16,
+      );
+    }
 
     // Configure textures with placeholder sizes. We'll need two textures for simulation (A,B), one for
     // post processing, and another for (optional) manual interpolation.
@@ -1363,6 +1558,39 @@ async function VisualPDE(url) {
       color: 0x000000,
       linewidth: 0.01,
     });
+    // Give the overlay's dashes round ends, as the solid line has, in place of LineMaterial's
+    // square ones, and keep the segments' round end caps (dashed along with the rest), which
+    // fill the gaps between segments where the line bends. vLineDistance is measured in units
+    // of half the line's thickness (see setOverlayLineStyle), as vUv.x is. vUv.y beyond 1 is
+    // measured in clip space instead, which vCapScale converts to the distance along the line,
+    // from the length of the segment in each.
+    const dashVaryings = "varying float vLineDistance;\n\t\tvarying float vCapScale;";
+    overlayLineMaterial.vertexShader = overlayLineMaterial.vertexShader
+      .replace("varying float vLineDistance;", dashVaryings)
+      .replace(
+        "vec2 dir = ndcEnd.xy - ndcStart.xy;",
+        `vec2 dir = ndcEnd.xy - ndcStart.xy;
+
+			#ifdef USE_DASH
+
+				float ndcLength = length( dir );
+				vCapScale = ndcLength > 0.0 ? ( instanceDistanceEnd - instanceDistanceStart ) / ndcLength : 0.0;
+
+			#endif`,
+      );
+    overlayLineMaterial.fragmentShader = overlayLineMaterial.fragmentShader
+      .replace("varying float vLineDistance;", dashVaryings)
+      .replace(
+        "if ( vUv.y < - 1.0 || vUv.y > 1.0 ) discard; // discard endcaps",
+        "",
+      )
+      .replace(
+        "if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard; // todo - FIX",
+        `float pastEnd = sign( vUv.y ) * max( abs( vUv.y ) - 1.0, 0.0 ) * vCapScale;
+				float dashPos = mod( vLineDistance + pastEnd + dashOffset, dashSize + gapSize );
+				float fromDashCore = max( abs( dashPos - 0.5 * dashSize ) - ( 0.5 * dashSize - 1.0 ), 0.0 );
+				if ( fromDashCore * fromDashCore + vUv.x * vUv.x > 1.0 ) discard;`,
+      );
     arrowMaterial = new THREE.MeshBasicMaterial({
       color: options.arrowColour,
       side: THREE.DoubleSide,
@@ -1372,13 +1600,9 @@ async function VisualPDE(url) {
       blending: THREE.NoBlending,
       toneMapped: false,
     });
-    // MRT counterpart of checkpointMaterial (Stage 11.5 of the 8-species upgrade) - a
-    // MeshBasicMaterial can only sample one texture/write one output, so restoring a
-    // checkpoint once numGroups>1 needs a real ShaderMaterial instead, sampling as the
-    // MeshBasicMaterial does (see checkpointShaderMRT), with its own dedicated uniforms object - NOT the shared `uniforms` - since that
-    // object's textureSource/textureSourceGroup1 are reassigned constantly by every other
-    // MRT material and this one's inputs (the checkpoint textures) are set only when
-    // restoring, not every frame.
+    // MRT counterpart of checkpointMaterial, as a MeshBasicMaterial can only write one
+    // output. It has its own uniforms, as its inputs (the checkpoint textures) are set only
+    // when restoring, whereas the shared textureSource uniforms change every frame.
     checkpointMaterialMRT = new THREE.ShaderMaterial({
       uniforms: {
         textureSource: { type: "t", value: null },
@@ -1789,6 +2013,18 @@ async function VisualPDE(url) {
     if (options.dimension == 1) {
       nYDisc = 1;
     }
+    // On WebGPU, the device may also limit the number of nodes. As above, the space step is
+    // kept, and the domain shrunk.
+    if (nXDisc * nYDisc > maxGpuNodes) {
+      const scale = Math.sqrt(maxGpuNodes / (nXDisc * nYDisc));
+      nXDisc = Math.max(1, Math.floor(nXDisc * scale));
+      if (options.dimension != 1) nYDisc = Math.max(1, Math.floor(nYDisc * scale));
+      throwError(
+        "Your device does not support a discretisation this fine with WebGPU (at most " +
+          maxGpuNodes +
+          " points). Please increase the space step, reduce the domain size, or switch to WebGL in the Developer tools.",
+      );
+    }
     // Update these values in the uniforms.
     uniforms.nXDisc.value = nXDisc;
     uniforms.nYDisc.value = nYDisc;
@@ -1826,6 +2062,11 @@ async function VisualPDE(url) {
       displayDomainSize[1],
     );
     domain = new THREE.Mesh(plane, displayMaterial);
+    gpuDisplay?.setGeometry(
+      plane.attributes.position.array,
+      plane.attributes.uv.array,
+      plane.index.array,
+    );
     domain.position.z = 0;
     domain.visible = options.plotType != "line";
     domain.matrixAutoUpdate = false;
@@ -1851,6 +2092,8 @@ async function VisualPDE(url) {
     overlayLine = new Line2(overlayLineGeom, overlayLineMaterial);
     overlayLine.scale.set(1, 1, 1);
     overlayLine.visible = options.plotType == "line" && options.overlay;
+    // Allocate the lengths along the line that its dashes are measured by.
+    overlayLine.computeLineDistances();
     scene.add(overlayLine);
   }
 
@@ -1891,14 +2134,15 @@ async function VisualPDE(url) {
   }
 
   function resizeTextures(shift = 0) {
+    if (gpuBackend) {
+      // WebGPU holds the state itself. The WebGL render targets are left unused (three.js
+      // only allocates them when first drawn to), which matters on memory-limited devices.
+      gpuBackend.resize(nXDisc + shift, nYDisc + shift, Number(options.numSpecies));
+      return;
+    }
     // Resize the computational domain by interpolating the existing domain onto the new discretisation.
-    // mrtSimTextures (the real 8-species state once numGroups>1) is allocated once at
-    // options.maxDisc size (Stage 3) and, unlike simTextures, was never being resized down
-    // to the actual discretisation (nXDisc/nYDisc) here - found via live testing (an initial
-    // condition meant to occupy a small region instead filling the whole domain, since the
-    // render target was much larger than intended). copyMaterial's shader/glslVersion are
-    // toggled dynamically since, unlike drawMaterial/clearMaterial, it's built once at
-    // startup rather than rebuilt whenever relevant options change - this is its only use.
+    // copyMaterial is built once at startup, so its shader is switched here to match the
+    // number of texture groups.
     const isMRT = numGroups(Number(options.numSpecies)) > 1;
     if (isMRT) {
       assignFragmentShader(copyMaterial, copyShaderMRT());
@@ -1911,8 +2155,7 @@ async function VisualPDE(url) {
     simDomain.material = copyMaterial;
 
     if (isMRT) {
-      // simTextures is unused once numGroups>1 (the real state lives in mrtSimTextures,
-      // matching every other Stage 3-8 MRT code path), so it's deliberately left alone here.
+      // simTextures is unused once numGroups>1.
       for (let ind = 1; ind < mrtSimTextures.length; ind++) {
         uniforms.textureSource.value = mrtSimTextures[ind].texture[0];
         uniforms.textureSourceGroup1.value = mrtSimTextures[ind].texture[1];
@@ -2166,15 +2409,11 @@ async function VisualPDE(url) {
       textureSource3: {
         type: "t",
       },
-      // Group 1's (species 5-8) current-state texture, only bound to an actual value once
-      // numGroups(options.numSpecies)>1 - see species_config.js and the Stage 4-8 upgrade
-      // notes.
+      // Group 1's (species 5-8) current state, used once numGroups(options.numSpecies)>1.
       textureSourceGroup1: {
         type: "t",
       },
-      // Group 1 counterparts of textureSource1/2/3, needed once AB2/Midpoint/RK4 support
-      // numSpecies>4 (Stage 13 of the 8-species upgrade) - only bound to an actual value
-      // once numGroups(options.numSpecies)>1, same as textureSourceGroup1 above.
+      // Group 1 counterparts of textureSource1/2/3, used as textureSourceGroup1 is.
       textureSource1Group1: {
         type: "t",
       },
@@ -2207,8 +2446,20 @@ async function VisualPDE(url) {
   }
 
   function initGUI(startOpen) {
+    // Drop the highlights of any folders tapped open in the GUI being replaced.
+    tapToggledFolders.forEach((entry) => {
+      if (entry.selected)
+        entry.args.forEach((id) => selectedEntries.delete(id));
+    });
+    tapToggledFolders = [];
+
     // Initialise the left GUI.
     leftGUI = new dat.GUI({ closeOnTop: true, autoPlace: false });
+    // Opening/closing any folder (once dat.GUI's own click handler on its title has run) can
+    // show or hide folders tapped open beneath it.
+    leftGUI.domElement.addEventListener("click", (e) => {
+      if (e.target.closest("li.title")) syncFolderTapHighlights();
+    });
     leftGUI.domElement.id = "leftGUI";
     document.getElementById("leftGUIContainer").appendChild(leftGUI.domElement);
 
@@ -2412,9 +2663,9 @@ async function VisualPDE(url) {
     addInfoButton(root, "/user-guide/advanced-options#timestepping");
 
     controllers["numTimestepsPerFrame"] = root
-      .add(options, "numTimestepsPerFrame", 1, 1000, 1)
+      .add(options, "numTimestepsPerFrame", 1, 4000, 1)
       .name("Steps/frame");
-    createOptionSlider(controllers["numTimestepsPerFrame"], 1, 400, 1);
+    createOptionSlider(controllers["numTimestepsPerFrame"], 1, 1000, 1);
 
     controllers["maxFrameRate"] = root
       .add(options, "maxFrameRate")
@@ -2567,14 +2818,9 @@ async function VisualPDE(url) {
     root = diffusionCoeffsFolder;
     addInfoButton(root, "/user-guide/advanced-options#diffusion-coefficients");
 
-    // Diffusion coefficient controllers for every (i,j) pair, all 8 species. Controller keys
-    // use diffCtrlKey(i,j) - species 1-4 keep their legacy letter-pair keys (Duu..Dqq),
-    // touching species 5-8 uses a numeric key (see species_config.js/diffusionLabel for the
-    // same convention). TeX select keys reuse defaultSpecies so the TeX display can hook into
-    // them; selectTeX/deselectTeX are no-ops for keys with no TeXStrings entry.
-    // allDiffusionTexKeys collects every key seen below, so hovering the folder's own title bar
-    // (rather than any individual controller) can highlight all of them at once - see the
-    // setOnFolderHoverEnter/Leave calls below the loop.
+    // Diffusion coefficient controllers for every (i,j) pair, keyed by diffCtrlKey(i,j).
+    // allDiffusionTexKeys collects their TeX keys, so that hovering over the folder's title
+    // highlights them all.
     const allDiffusionTexKeys = [];
     for (let i = 1; i <= MAX_SPECIES_SUPPORTED; i++) {
       for (let j = 1; j <= MAX_SPECIES_SUPPORTED; j++) {
@@ -2825,7 +3071,7 @@ async function VisualPDE(url) {
         setClearShader();
       });
 
-    // Species 5-8 initial conditions (Stage 9 of the 8-species upgrade).
+    // Species 5-8 initial conditions.
     for (let i = 5; i <= MAX_SPECIES_SUPPORTED; i++) {
       controllers["initCond_" + i] = root
         .add(options, "initCond_" + i)
@@ -3053,6 +3299,31 @@ async function VisualPDE(url) {
       },
       "interpController",
       "Show performance statistics",
+    );
+
+    // Which GPU API runs the simulation. Changing it reloads the page, keeping the simulation.
+    // Shown on if WebGPU is running, whether the URL or the stored choice asked for it.
+    localOpts.webgpu = !!gpuBackend || storedBackendChoice() != "webgl";
+    const fallbackReason = webGPUFailureReason();
+    addToggle(
+      devButtons,
+      "webgpu",
+      '<i class="fa-regular fa-microchip"></i> WebGPU',
+      function () {
+        storeBackendChoice(localOpts.webgpu ? "webgpu" : "webgl");
+        reloadPreservingSimulation();
+      },
+      undefined,
+      gpuBackend
+        ? "Running on WebGPU. Turn off to use WebGL (reloads the page)."
+        : "Running on WebGL" +
+            (localOpts.webgpu && fallbackReason
+              ? " (" + fallbackReason + ")"
+              : "") +
+            ". Turn on to use WebGPU where available (reloads the page).",
+      undefined,
+      undefined,
+      localOpts,
     );
 
     addToggle(
@@ -3579,6 +3850,20 @@ async function VisualPDE(url) {
         updateView(this.property);
       });
 
+    controllers["overlayLineStyle"] = root
+      .add(options, "overlayLineStyle", {
+        Solid: "solid",
+        Dotted: "dotted",
+        Dashed: "dashed",
+        "Loosely dashed": "looselyDashed",
+      })
+      .name("Line style")
+      .onChange(function () {
+        setOverlayLineStyle();
+        renderIfNotRunning();
+        updateView(this.property);
+      });
+
     linesAnd3DFolder = editViewFolder.addFolder("3D options");
     linesAnd3DFolder.domElement.id = "linesAnd3DFolder";
     root = linesAnd3DFolder;
@@ -3996,7 +4281,7 @@ async function VisualPDE(url) {
     });
   }
 
-  function animate(timestamp = performance.now()) {
+  function animate(now = performance.now()) {
     if (isSuspended) {
       requestAnimationFrame(animate);
       return;
@@ -4007,7 +4292,7 @@ async function VisualPDE(url) {
     // displays whose refresh rate isn't a multiple of it.
     if (options.maxFrameRate > 0) {
       const next = nextFrameTimestamp(
-        timestamp,
+        now,
         lastFrameTimestamp,
         options.maxFrameRate,
       );
@@ -4017,7 +4302,16 @@ async function VisualPDE(url) {
       }
       lastFrameTimestamp = next;
     }
+    if (gpuBackend && !paceGpuFrame(now)) {
+      requestAnimationFrame(animate);
+      return;
+    }
     if (options.showStats || isOptimising) stats.begin();
+
+    // Whether this frame gives the GPU any work, which is timed for paceGpuFrame.
+    const gpuFrame = gpuBackend && (isDrawing || isRunning);
+    const frameStart = performance.now();
+    if (gpuFrame) gpuBackend.beginFrameTimer();
 
     hasDrawn = isDrawing;
     // Draw on any input from the user, which can happen even if timestepping is not running.
@@ -4026,43 +4320,42 @@ async function VisualPDE(url) {
     }
 
     // Only timestep if the simulation is running.
-    if (isRunning && canTimeStep) {
-      // Ensure that any Dirichlet BCs are satisfied before timestepping (required due to brushes/init condition).
-      anyDirichletBCs ? enforceDirichlet() : {};
-      // Perform a number of timesteps per frame.
-      for (let i = 0; i < options.numTimestepsPerFrame; i++) {
-        if (
-          options.autoPause &&
-          canAutoPause &&
-          uniforms.t.value >= autoPauseStopValue
-        ) {
-          // Pause automatically if this option is selected and we're past the set time, but only once.
-          canAutoPause = false;
-          pauseSim();
-          break;
-        }
-        if (shaderContainsRAND && !options.setSeed) updateRandomSeed();
-        if (shaderContainsGlobalIntegral) {
-          timestepCount =
-            (timestepCount + 1) % options.globalIntegralUpdatePeriod;
-          if (!(timestepCount % options.globalIntegralUpdatePeriod)) {
-            updateGlobalIntegral();
-          }
-        }
-        timestep();
-        // Leave the loop after one timestep if we're in automata mode.
-        if (options.automataMode) {
-          canTimeStep = false;
-          setTimeout(() => {
-            canTimeStep = true;
-          }, 1000 / options.numTimestepsPerFrame);
-          break;
-        }
-      }
-    }
+    const numSteps =
+      isRunning && canTimeStep
+        ? gpuBackend
+          ? gpuStepsPerFrame()
+          : options.numTimestepsPerFrame
+        : 0;
+    if (numSteps) advance(numSteps);
 
     // Render if something has happened.
     if (hasDrawn || isRunning) render();
+
+    if (gpuFrame) {
+      const cpuTime = performance.now() - frameStart;
+      // Drawing slows frames only while it lasts, so leave the pacing and the steps per
+      // frame as they were rather than taking fewer steps until it stops, at the cost of
+      // the odd uneven frame while drawing.
+      const drawn = hasDrawn;
+      if (!drawn)
+        gpuFrameCpuTime = gpuFrameCpuTime
+          ? 0.9 * gpuFrameCpuTime + 0.1 * cpuTime
+          : cpuTime;
+      gpuFramesInFlight++;
+      gpuBackend
+        .endFrameTimer()
+        .then((time) => {
+          if (drawn) {
+            gpuStepCosts = [];
+            gpuFramesHeld = 0;
+            return;
+          }
+          if (time != null)
+            gpuFrameTime = gpuFrameTime ? 0.9 * gpuFrameTime + 0.1 * time : time;
+          if (numSteps) tuneGpuSteps(numSteps, cpuTime, time ?? 0);
+        })
+        .finally(() => gpuFramesInFlight--);
+    }
 
     // Update stats.
     if (options.showStats || isOptimising) stats.end();
@@ -4101,6 +4394,585 @@ async function VisualPDE(url) {
    */
   function optimisationTargetFPS(maxFrameRate) {
     return maxFrameRate > 0 ? Math.min(30, maxFrameRate) : 30;
+  }
+
+  /**
+   * Whether the animation frame at time now should record a WebGPU frame. WebGPU submits work
+   * without waiting for the GPU, so on a busy device frames would be recorded faster than
+   * they're finished. Frames are skipped while two are in flight, as WebGL's implicit
+   * throttling does, so that the stats (and so optimiseFPS) see the rate the GPU manages.
+   * And once a frame takes the CPU or GPU more than a display refresh, frames are recorded
+   * every gpuFrameInterval refreshes, enough for both to keep up: otherwise each would be
+   * shown for one refresh or two, as it happened to finish in time, and the simulation, which
+   * moves on the same number of steps each frame, would be seen to move in jumps. (Usually
+   * gpuStepsPerFrame keeps frames within a refresh anyway; neither applies in performance
+   * mode.)
+   */
+  function paceGpuFrame(now) {
+    if (gpuLastAnimationFrame != null) {
+      gpuRefreshGaps.push(now - gpuLastAnimationFrame);
+      if (gpuRefreshGaps.length > 15) gpuRefreshGaps.shift();
+    }
+    gpuLastAnimationFrame = now;
+    gpuRefreshesWaited++;
+    if (gpuRefreshGaps.length) gpuRefreshPeriod = median(gpuRefreshGaps);
+    if (gpuFramesInFlight >= 2) {
+      gpuFramesHeld++;
+      return false;
+    }
+    if (isRunning && gpuSmoothDisplay() && gpuRefreshPeriod) {
+      const refresh = gpuRefreshPeriod;
+      // The CPU and GPU work on different frames at once, so whichever is slower sets the
+      // pace. Leave a margin either way, so that the interval doesn't flip back and forth
+      // (but not so wide as to keep it up once gpuStepsPerFrame has brought frames under a
+      // refresh).
+      const frameTime = Math.max(gpuFrameCpuTime, gpuFrameTime);
+      if (frameTime > 0.9 * gpuFrameInterval * refresh) {
+        gpuFrameInterval = Math.min(gpuFrameInterval + 1, 8);
+      } else if (frameTime < 0.85 * (gpuFrameInterval - 1) * refresh) {
+        gpuFrameInterval--;
+      }
+      if (gpuRefreshesWaited < gpuFrameInterval) return false;
+    } else {
+      gpuFrameInterval = 1;
+    }
+    gpuRefreshesWaited = 0;
+    return true;
+  }
+
+  // Whether WebGPU keeps the display smooth (see paceGpuFrame and gpuStepsPerFrame), which
+  // performance mode gives up for as much simulation as possible.
+  function gpuSmoothDisplay() {
+    return !options.performanceMode && !options.automataMode;
+  }
+
+  /**
+   * The timesteps for WebGPU to take this frame: numTimestepsPerFrame, or for a smooth
+   * display as many as fit in a display refresh, if fewer (see tuneGpuSteps). Pacing
+   * frames over several refreshes would keep them even too, but at a cost of up to half
+   * the simulation's speed, where taking fewer steps costs little, as steps cost about the
+   * same each.
+   */
+  function gpuStepsPerFrame() {
+    const max = options.numTimestepsPerFrame;
+    const steps = gpuSmoothDisplay()
+      ? (gpuSmoothSteps = Math.min(gpuSmoothSteps ?? max, max))
+      : max;
+    showStepsPerFrame(steps);
+    return steps;
+  }
+
+  /**
+   * Shows the given timesteps per frame in the "Steps/frame" box and slider, in place of
+   * numTimestepsPerFrame, which stays the most to take (see gpuStepsPerFrame): setting
+   * either sets that. Marks the box when it shows fewer, saying why. Leaves them alone
+   * while the user is typing or dragging.
+   */
+  function showStepsPerFrame(steps) {
+    const controller = controllers["numTimestepsPerFrame"];
+    const input = controller?.domElement.querySelector("input[type=text]");
+    if (!input) return;
+    const max = options.numTimestepsPerFrame;
+    const title =
+      steps < max
+        ? `Reduced from ${max} so that the display stays smooth. Turn on performance mode to take them all.`
+        : "";
+    if (input.title != title) {
+      input.title = title;
+      input.classList.toggle("reduced", steps < max);
+    }
+    if (input.value == String(steps)) return;
+    if (document.activeElement == input || controller.slider.matches(":active")) return;
+    input.value = steps;
+    controller.slider.value = steps;
+    controller.slider.style.setProperty("--value", controller.slider.value);
+  }
+
+  /**
+   * Adjusts the timesteps WebGPU takes per frame for a smooth display, given that a frame
+   * taking numSteps took cpuTime and gpuTime milliseconds to record and run. Aims for frames
+   * that take the GPU 80% of a refresh, leaving room for the odd slower one (e.g. while
+   * drawing or reading back), and the CPU 70%, as the browser needs time on the same thread
+   * to show the frame. Adjusts once a few frames are in, or at once if one takes far too long.
+   * Frames held back as the last two haven't finished say they cost more than that, as
+   * happens when the browser takes a long time to hand work to the GPU, which isn't timed,
+   * so take fewer steps then, and don't go back to as many for a while.
+   */
+  function tuneGpuSteps(numSteps, cpuTime, gpuTime) {
+    // The cost of the frame relative to the GPU's target.
+    const cost = Math.max(cpuTime / 0.875, gpuTime);
+    // Ignore frames from before the last change.
+    if (!gpuSmoothDisplay() || numSteps != gpuSmoothSteps || !gpuRefreshPeriod) {
+      gpuStepCosts = [];
+      gpuFramesHeld = 0;
+      return;
+    }
+    const refresh = gpuRefreshPeriod;
+    gpuStepCosts.push(cost);
+    if (gpuStepCosts.length < 8 && cost < 2 * refresh) return;
+    let typical = cost < 2 * refresh ? median(gpuStepCosts) : cost;
+    gpuStepCosts = [];
+    const now = performance.now();
+    if (gpuFramesHeld > 1) {
+      typical = Math.max(typical, refresh);
+      gpuHeldSteps = Math.min(gpuHeldSteps, numSteps);
+      gpuHeldTime = now;
+    } else if (now - gpuHeldTime > 5000) {
+      gpuHeldSteps = Infinity;
+    }
+    gpuFramesHeld = 0;
+    const max = Math.min(
+      options.numTimestepsPerFrame,
+      Math.ceil(0.9 * gpuHeldSteps),
+    );
+    if (
+      numSteps <= max &&
+      typical < 0.9 * refresh &&
+      (typical > 0.7 * refresh || numSteps == max)
+    )
+      return;
+    // Frames cost about the same per step, so scale the steps to the target, but grow them
+    // gradually, as a frame's fixed costs make that an overestimate.
+    gpuSmoothSteps = Math.max(
+      1,
+      Math.min(
+        Math.floor((numSteps * 0.8 * refresh) / typical),
+        Math.ceil(numSteps * 1.5),
+        max,
+      ),
+    );
+  }
+
+  // --- WebGPU ------------------------------------------------------------------------
+  // When gpuBackend is set, the simulation runs on WebGPU (see webgpu/). These helpers give
+  // it what the WebGL materials get from main.js: shader pieces, uniforms and parameters.
+
+  // The shader pieces common to every WebGPU pipeline.
+  function gpuShaderParts() {
+    gpuParamNames = getKineticParamNames();
+    return {
+      numGroups: numGroups(Number(options.numSpecies)),
+      formats: stateFormats(Number(options.numSpecies)),
+      twoD: options.dimension == 2,
+      // Per species group, whether the state is clamped at the edges in x and y, mirroring
+      // the wrap modes setRDEquations() gives the WebGL textures (species 1-4 clamp in a
+      // direction if they all do; species 5-8 always wrap, and clamp in the shader where
+      // needed).
+      clamp: [
+        [
+          simTextures[0].texture.wrapS == THREE.ClampToEdgeWrapping,
+          simTextures[0].texture.wrapT == THREE.ClampToEdgeWrapping,
+        ],
+        [false, false],
+      ],
+      paramNames: gpuParamNames,
+      minX: replaceMINXMINY("MINX"),
+      minY: replaceMINXMINY("MINY"),
+    };
+  }
+
+  // The GLSL enforcing the Dirichlet conditions of the first numSpecies species, on "updated"
+  // (and "updated2" for species 5-8) if mrt is set, as dirichletMaterial's MRT shader and
+  // WebGPU do, and otherwise on gl_FragColor (for species 1-4).
+  function dirichletEnforceBody(numSpecies, mrt) {
+    const enforce = mrt ? dirichletEnforceShaderMRT : dirichletEnforceShader;
+    let body = "";
+    if (options.domainViaIndicatorFun) {
+      let str = RDShaderDirichletIndicatorFun().replace(
+        /indicatorFun/,
+        parseShaderString(getModifiedDomainIndicatorFun()),
+      );
+      if (!mrt) str = str.replace(/updated/, "gl_FragColor");
+      for (let ind = 0; ind < numSpecies; ind++) {
+        const isDirichlet =
+          options["boundaryConditions_" + (ind + 1)] == "dirichlet";
+        body +=
+          selectSpeciesInShaderStr(str, listOfSpecies[ind]) +
+          (isDirichlet
+            ? parseShaderString(options["dirichletStr_" + (ind + 1)])
+            : "0.0") +
+          ";\n}\n";
+      }
+    } else {
+      for (let ind = 0; ind < numSpecies; ind++) {
+        const bcStr = options["boundaryConditions_" + (ind + 1)];
+        if (bcStr == "dirichlet") {
+          body += parseDirichletRHS(
+            options["dirichletStr_" + (ind + 1)],
+            listOfSpecies[ind],
+          );
+          body += enforce(ind);
+        } else if (bcStr == "combo") {
+          [
+            ...(options["comboStr_" + (ind + 1)] + ";").matchAll(
+              /(Left|Right|Top|Bottom)\s*:\s*Dirichlet\s*=([^;]*);/gi,
+            ),
+          ].forEach(function (m) {
+            const side = m[1][0].toUpperCase();
+            body += parseDirichletRHS(m[2], listOfSpecies[ind], side);
+            body += enforce(ind, side);
+          });
+        }
+      }
+    }
+    return body;
+  }
+
+  // Reloads the page, keeping the simulation's options, as for a refresh (see the
+  // sessionStorage handling where the URL is parsed). Any backend given in the URL is
+  // dropped, so that the stored choice (or a fallback) applies.
+  function reloadPreservingSimulation() {
+    isReloading = true;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("backend");
+    window.history.replaceState(null, "", url);
+    try {
+      sessionStorage.setItem("options", JSON.stringify(options));
+      sessionStorage.setItem(
+        "oldQueryString",
+        window.location.search + window.location.hash,
+      );
+    } catch {}
+    window.location.reload();
+  }
+
+  // Switches to WebGL, keeping the simulation: for the rest of the session if WebGPU itself
+  // failed (forSession), otherwise just for this simulation.
+  function fallBackToWebGL(reason, forSession = false) {
+    console.warn("Switching to WebGL: " + reason);
+    (forSession ? recordWebGPUFailure : requestWebGLOnce)(reason);
+    reloadPreservingSimulation();
+  }
+
+  // The body of a GLSL shader's main(), from just after its opening brace.
+  function gpuMainBody(shader) {
+    shader = resolveRemainingStencilTokens(shader);
+    const start = shader.indexOf("{", shader.search(/\bvoid\s+main\s*\(\s*\)/));
+    return shader.slice(start + 1);
+  }
+
+  // Every shader passes through here (WebGL's via assignFragmentShader, WebGPU's via
+  // gpuMainBody), so that a derivative of an expression in a shader that hasn't read its node
+  // tokens from a stencil is reported, rather than reaching the compiler.
+  function resolveRemainingStencilTokens(shader) {
+    if (!hasStencilTokens(shader)) return shader;
+    return speciesFreeDerivativesOnly(shader, "this field");
+  }
+
+  // Reports a failed WebGPU pipeline build like a WebGL compile error.
+  function onGpuBuildError(kind, error) {
+    // WebGL compiles the initial conditions only when resetting, so only reports errors in
+    // them then (without pausing a running simulation): likewise, those are reported when a
+    // reset needs them (see clearTextures).
+    if (kind == "clear" && !gpuClearPending) {
+      gpuClearError = error;
+      return;
+    }
+    // As console.error does for WebGL's errors (see above), so that adding a parameter
+    // rebuilds the shaders.
+    compileErrorOccurred = true;
+    console.log(error.message);
+    if (error.source) console.log(error.source);
+    // An undefined name in an expression, as WebGL reports an undeclared identifier.
+    const name = undefinedName(error.message);
+    if (name) {
+      throwUnknownSymbolError(name);
+      return;
+    }
+    const what = {
+      simulation: "simulation",
+      clear: "initial conditions",
+      enforce: "Dirichlet boundary conditions",
+      draw: "brush",
+      post: "display",
+      display: "display",
+      probePoint: "probe",
+      probeField: "probe",
+      integrands: "domain integrals",
+    }[kind] ?? kind;
+    throwError(
+      "WebGPU couldn't build the " +
+        what +
+        ". Please check for syntax errors, or switch to WebGL in the Developer tools.",
+    );
+  }
+
+  // The uniforms a WebGPU pass needs, from the ones WebGL's materials use.
+  function gpuUniformValues() {
+    return {
+      isTwoD: options.dimension == 2,
+      dt: uniforms.dt.value,
+      dx: uniforms.dx.value,
+      dy: uniforms.dy.value,
+      t: uniforms.t.value,
+      L: uniforms.L.value,
+      L_x: uniforms.L_x.value,
+      L_y: uniforms.L_y.value,
+      L_min: uniforms.L_min.value,
+      seed: uniforms.seed.value,
+      globalIntegralValues: [1, 2, 3, 4].map(
+        (k) => uniforms["globalIntegralValue" + k].value,
+      ),
+    };
+  }
+
+  // Sends the kinetic parameters' current values to WebGPU.
+  function syncGpuParams() {
+    gpuBackend.setParams(gpuParamNames.map((name) => uniforms[name]?.value ?? 0));
+  }
+
+  /**
+   * Advances the simulation by up to numSteps timesteps, as done once per animation frame.
+   * Also used by the test hooks (see initTestHooks), so tests step exactly as the app does.
+   * @param {number} numSteps - The number of timesteps to take.
+   */
+  function advance(numSteps) {
+    if (gpuBackend) {
+      // Wait for any pipelines that are still being built.
+      if (!gpuBackend.isReady()) return;
+      syncGpuParams();
+    }
+    // Ensure that any Dirichlet BCs are satisfied before timestepping (required due to brushes/init condition).
+    anyDirichletBCs ? enforceDirichlet() : {};
+    for (let i = 0; i < numSteps; i++) {
+      if (
+        options.autoPause &&
+        canAutoPause &&
+        uniforms.t.value >= autoPauseStopValue
+      ) {
+        // Pause automatically if this option is selected and we're past the set time, but only once.
+        canAutoPause = false;
+        pauseSim();
+        break;
+      }
+      if (shaderContainsRAND && !options.setSeed) updateRandomSeed();
+      if (shaderContainsGlobalIntegral) {
+        timestepCount =
+          (timestepCount + 1) % options.globalIntegralUpdatePeriod;
+        if (!(timestepCount % options.globalIntegralUpdatePeriod)) {
+          updateGlobalIntegral();
+        }
+      }
+      // Each step after the first differs from the last only in its time and seed.
+      timestep(i > 0);
+      stepsTaken++;
+      // Leave the loop after one timestep if we're in automata mode.
+      if (options.automataMode) {
+        canTimeStep = false;
+        setTimeout(() => {
+          canTimeStep = true;
+        }, 1000 / numSteps);
+        break;
+      }
+    }
+  }
+
+  /**
+   * Exposes window.VisualPDETest, a small deterministic driver for the numerical test suites
+   * in sim/scripts/tests/preset-smoke. Only enabled by loading the page with ?testHooks, so it
+   * never exists for normal visitors. Every method is async so that a backend whose readback
+   * is asynchronous can implement the same interface.
+   */
+  function initTestHooks() {
+    // Encodes a Float32Array as base64, which is far cheaper to pass out of the page than a
+    // plain array of numbers.
+    function toBase64(floats) {
+      const bytes = new Uint8Array(floats.buffer, floats.byteOffset, floats.byteLength);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(binary);
+    }
+    window.VisualPDETest = {
+      backend: gpuBackend ? "webgpu" : "webgl",
+      adapterInfo: gpuAdapterInfo,
+      workgroupSize: gpuBackend?.workgroupSize ?? null,
+      // Why this session is on WebGL rather than WebGPU, if it fell back.
+      fallbackReason: webGPUFailureReason(),
+      // Loads the given options on top of the default preset, paused and reset to t = 0.
+      async load(opts) {
+        testErrors = [];
+        // Start from the initial conditions, not any checkpoint saved by an earlier test.
+        loadPreset({ parent: "default", resetFromCheckpoints: false, ...opts });
+        pauseSim();
+        if (gpuBackend) await gpuBackend.whenReady();
+        resetSim();
+      },
+      // Loads a preset as the app does from a ?preset= link, applying any overrides as
+      // further URL options would be, then pauses and resets to t = 0.
+      async loadPreset(name, overrides) {
+        testErrors = [];
+        loadPreset(name);
+        // As load(), start from the initial conditions.
+        loadPreset({ resetFromCheckpoints: false, ...overrides }, true, true);
+        pauseSim();
+        if (gpuBackend) await gpuBackend.whenReady();
+        resetSim();
+      },
+      async reset() {
+        if (gpuBackend) await gpuBackend.whenReady();
+        resetSim();
+      },
+      async step(numSteps) {
+        // On WebGPU, advance() skips steps while pipelines are being built.
+        if (gpuBackend) await gpuBackend.whenReady();
+        advance(numSteps);
+      },
+      // Returns the current state as RGBA float32 texels, row by row from the bottom, with
+      // species 5-8 (if any) in a second array.
+      async readState() {
+        let groups;
+        if (gpuBackend) {
+          groups = await gpuBackend.readState();
+        } else {
+          getRawState();
+          groups = [stateBuffer, stateBufferGroup1].filter(Boolean);
+        }
+        return {
+          nX: nXDisc,
+          nY: nYDisc,
+          numSpecies: Number(options.numSpecies),
+          data: toBase64(groups[0]),
+          dataGroup1: groups[1] ? toBase64(groups[1]) : null,
+        };
+      },
+      // Sets the whole state, in readState()'s format (WebGPU only for now).
+      async writeState(state) {
+        if (!gpuBackend) throw new Error("writeState is only implemented for WebGPU.");
+        const decode = (base64) => {
+          if (!base64) return null;
+          const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+          return new Float32Array(bytes.buffer);
+        };
+        gpuBackend.writeState([decode(state.data), decode(state.dataGroup1)]);
+      },
+      // Draws the current state, setting the colour range first if that's automatic, and
+      // resolves once the GPU has finished.
+      async render() {
+        // Every draw updates what's otherwise only updated every guiUpdatePeriod frames
+        // (arrows, the colour range, ...), so that both backends draw the same state.
+        if (gpuBackend) {
+          await gpuBackend.whenReady();
+          // The colour range is read back asynchronously on WebGPU: draw once to compute it,
+          // wait for it, then draw again with it.
+          frameCount = 0;
+          render(true);
+          await gpuBackend.idle();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          frameCount = 0;
+          render(true);
+          await gpuBackend.idle();
+        } else {
+          frameCount = 0;
+          render(true);
+        }
+      },
+      // Applies the brush once at (x, y), in texture coordinates, as a click does; erases if
+      // erase is set, as a right click does. Unless wait is false, first waits for any
+      // pipelines being built (as a click needn't).
+      async brush(x, y, erase = false, wait = true) {
+        if (gpuBackend && wait) await gpuBackend.whenReady();
+        uniforms.brushCoords.value = new THREE.Vector2(x, y);
+        uniforms.brushValueModifier.value = erase ? -1 : 1;
+        draw();
+      },
+      // Returns the post-processed values (value, outside-domain flag, height, y vector
+      // component) per node, as computed for the last frame drawn.
+      async readPost() {
+        const data = gpuDisplay
+          ? ((await gpuDisplay.readPost()) ?? new Float32Array(0))
+          : (getPostState(), postBuffer);
+        return { nX: nXDisc, nY: nYDisc, data: toBase64(data) };
+      },
+      // Sets image index (0 for I_S, 1 for I_T) on WebGPU, as loading an image does.
+      async setImage(index, source) {
+        if (!gpuBackend) throw new Error("setImage is only implemented for WebGPU.");
+        await gpuBackend.setImage(index, source);
+      },
+      // Changes the spatial step without resetting, as editing it in the GUI does, so the
+      // state is resampled onto the new grid.
+      async setSpatialStep(value) {
+        if (gpuBackend) await gpuBackend.whenReady();
+        options.spatialStep = value;
+        resize();
+      },
+      // Saves a checkpoint of the current state, as the checkpoint button does.
+      async saveCheckpoint() {
+        await saveSimState();
+      },
+      // Resets the simulation from the saved checkpoint.
+      async resetFromCheckpoint() {
+        if (gpuBackend) await gpuBackend.whenReady();
+        options.resetFromCheckpoints = true;
+        resetSim();
+      },
+      // Resolves once the GPU has finished all the work submitted so far, without reading
+      // anything back (beyond a single value on WebGL, which has no other way to wait).
+      async finish() {
+        if (gpuBackend) {
+          gpuBackend.flush();
+          await gpuBackend.idle();
+        } else {
+          renderer.readRenderTargetPixels(
+            numGroups(Number(options.numSpecies)) > 1 ? postTexture : simTextures[1],
+            0,
+            0,
+            1,
+            1,
+            new Float32Array(4),
+          );
+        }
+      },
+      // The probe chart's data, as [time, value] pairs.
+      async probeData() {
+        return (probeChart?.dataStore ?? []).map((d) => [d.x, d.y]);
+      },
+      // The integral display's text.
+      async integralDisplay() {
+        return document.getElementById("integralValue")?.innerText ?? "";
+      },
+      async time() {
+        return uniforms.t.value;
+      },
+      // The discretisation actually in use, which in 2D depends on the canvas's aspect ratio.
+      async grid() {
+        return {
+          nX: nXDisc,
+          nY: nYDisc,
+          dx: uniforms.dx.value,
+          dy: uniforms.dy.value,
+          Lx: uniforms.L_x.value,
+          Ly: uniforms.L_y.value,
+          minX: evaluateDomainExpression(options.minX),
+          minY: evaluateDomainExpression(options.minY),
+        };
+      },
+      // The current shaders, for debugging: WebGL's Forward Euler fragment shader and
+      // WebGPU's WGSL, by pipeline.
+      async shaderSources() {
+        await gpuBackend?.whenReady();
+        return {
+          webgl: simMaterials.FE.fragmentShader,
+          webgpu: gpuBackend?.sources ?? null,
+        };
+      },
+      // The colour range in use, as [min, max].
+      async colourRange() {
+        return [uniforms.minColourValue.value, uniforms.maxColourValue.value];
+      },
+      // How WebGPU is temporally blocking Forward Euler steps (see webgpu/sim_wgsl.js's
+      // blockingPlan), or null if it isn't.
+      async blocking() {
+        await gpuBackend?.whenReady();
+        return gpuBackend?.blockingPlan() ?? null;
+      },
+      // Every error raised since the last load (or page load), whether or not it was shown.
+      async errorMessage() {
+        if (gpuBackend) await gpuBackend.whenReady();
+        return testErrors.join("\n");
+      },
+    };
   }
 
   function optimiseFPS() {
@@ -4248,6 +5120,7 @@ async function VisualPDE(url) {
     assignFragmentShader(drawMaterial, shaderStr);
     drawMaterial.glslVersion = isMRT ? THREE.GLSL3 : null;
     drawMaterial.needsUpdate = true;
+    gpuBackend?.setDraw({ ...gpuShaderParts(), body: gpuMainBody(shaderStr) });
   }
 
   function setDisplayColourAndType() {
@@ -4292,8 +5165,16 @@ async function VisualPDE(url) {
     }
     overlayLine.visible = options.overlay && options.plotType == "line";
     shader += fiveColourDisplayBot();
+    // The overlay reads the state at the display's resolution.
+    shader = insertStateStencil(shader, {
+      textures: ["textureSource1", "textureSourceGroup1"],
+      fetch: "textureBilinear",
+      texel: "1.0/vec2(textureSize(textureSource1, 0))",
+      h: ["(dx/dxUpscaledScale)", "(dy/dyUpscaledScale)"],
+    });
     assignFragmentShader(displayMaterial, shader);
     displayMaterial.needsUpdate = true;
+    gpuDisplay?.setDisplay({ ...gpuShaderParts(), body: gpuMainBody(shader) });
     postMaterial.needsUpdate = true;
     colourmapEndpoints = colourmap.map((x) => x[3]);
     colourmap = colourmap.map((x) => x.slice(0, -1));
@@ -4322,13 +5203,20 @@ async function VisualPDE(url) {
       updateRandomSeed();
     }
 
+    if (gpuBackend) {
+      syncGpuParams();
+      gpuBackend.draw(gpuUniformValues(), {
+        brushCoords: uniforms.brushCoords.value,
+        brushValueModifier: uniforms.brushValueModifier.value,
+      });
+      return;
+    }
+
     simDomain.material = drawMaterial;
     // We'll draw onto all history terms. We'll do 1->0 then 2->1 etc, then cycle.
     if (numGroups(Number(options.numSpecies)) > 1) {
-      // drawMaterial's MRT shader (drawShaderTopMRT, Stage 7) always passes both groups'
-      // current state through, overriding only the one drawn-on channel - so both
-      // textureSource (group 0) and textureSourceGroup1 (group 1) need to be bound from the
-      // same slot regardless of which group is actually being drawn on.
+      // drawMaterial's MRT shader writes both groups, so both need binding whichever group
+      // is drawn on.
       for (let ind = 1; ind < mrtSimTextures.length; ind++) {
         uniforms.textureSource.value = mrtSimTextures[ind].texture[0];
         uniforms.textureSourceGroup1.value = mrtSimTextures[ind].texture[1];
@@ -4346,20 +5234,28 @@ async function VisualPDE(url) {
     }
   }
 
-  function timestep() {
+  function timestep(continuing = false) {
     // We timestep by updating a texture that stores the solutions. We can't overwrite
     // the texture in the loop, so we'll cycle between textures. These
     // textures are already defined above, and their resolution defines the resolution
     // of solution.
+
+    if (gpuBackend) {
+      uniforms.dt.value = options.dt;
+      uniforms.t.value = gpuBackend.timestep(
+        options.timesteppingScheme,
+        gpuUniformValues(),
+        continuing,
+      );
+      return;
+    }
 
     // Use the scheme specified in options.timesteppingScheme.
     switch (options.timesteppingScheme) {
       case "Euler":
         simDomain.material = simMaterials["FE"];
         if (numGroups(Number(options.numSpecies)) > 1) {
-          // The real 8-species state lives in mrtSimTextures (each slot's two
-          // attachments are group 0/group 1 respectively) - simTextures is untouched and
-          // unused once numGroups>1, matching every other Stage 3-7 MRT code path.
+          // The state lives in mrtSimTextures, whose two attachments are groups 0 and 1.
           uniforms.textureSource.value = mrtSimTextures[1].texture[0];
           uniforms.textureSourceGroup1.value = mrtSimTextures[1].texture[1];
           uniforms.textureSource1.value = mrtSimTextures[2].texture[0];
@@ -4504,14 +5400,14 @@ async function VisualPDE(url) {
   }
 
   function enforceDirichlet() {
+    if (gpuBackend) {
+      gpuBackend.enforceDirichlet(gpuUniformValues());
+      return;
+    }
     // Enforce any Dirichlet boundary conditions.
     simDomain.material = dirichletMaterial;
-    // The real 8-species state lives in mrtSimTextures once numGroups>1 (matching every
-    // other Stage 3+ MRT code path) - dirichletMaterial's shader/glslVersion are already
-    // toggled to the MRT-capable variant in setRDEquations() when that's the case (Stage
-    // 11.5 of the 8-species upgrade; previously this always cascaded over the unused
-    // simTextures regardless, so Dirichlet BCs silently had no effect on any species once
-    // numSpecies>4).
+    // Once numGroups>1, the state lives in mrtSimTextures and setRDEquations() has given
+    // dirichletMaterial its MRT shader.
     if (numGroups(Number(options.numSpecies)) > 1) {
       // We'll do 1->0 then 2->1 etc, then cycle.
       for (let ind = 1; ind < mrtSimTextures.length; ind++) {
@@ -4533,6 +5429,8 @@ async function VisualPDE(url) {
   }
 
   function render(isResetting) {
+    if (gpuDisplay) return renderWebGPU(isResetting);
+
     // Loading a >4-species configuration can trigger a render (e.g. from pauseSim() in
     // loadOptions()) before updateProblem() has created the MRT render targets that hold its
     // state. There's nothing to draw yet, and loadPreset() always finishes with resetSim(),
@@ -4555,60 +5453,7 @@ async function VisualPDE(url) {
     if (options.plotType == "line") {
       // Get the output from the buffer, in the form of (value,0,0,1).
       fillBuffer();
-      let ind = 0;
-      var range = cLims[1] - cLims[0];
-      range = range == 0 ? 0.5 : range;
-      for (let i = 0; i < buffer.length; i += 4) {
-        // Set the height.
-        yDisplayDomainCoords[ind++] = (buffer[i] - cLims[0]) / range - 0.5;
-      }
-      // Use spline-smoothed points for plotting.
-      let curve = new THREE.SplineCurve(
-        xDisplayDomainCoords.map(
-          (x, ind) => new THREE.Vector2(x, yDisplayDomainCoords[ind]),
-        ),
-      );
-      let points;
-      try {
-        points = curve.getSpacedPoints(numPointsInLine);
-      } catch (e) {
-        // If this fails, we've almost certainly hit NaN. Try to recover.
-        hitNaN();
-        yDisplayDomainCoords = yDisplayDomainCoords.map(() => 0);
-        curve = new THREE.SplineCurve(
-          xDisplayDomainCoords.map(
-            (x, ind) => new THREE.Vector2(x, yDisplayDomainCoords[ind]),
-          ),
-        );
-        points = curve.getSpacedPoints(numPointsInLine);
-      }
-      setLineXY(line, points);
-      setLineColour(line, points);
-      if (options.overlay) {
-        ind = 0;
-        for (let i = 2; i < 4 * nXDisc; i += 4) {
-          yDisplayDomainCoords[ind++] = (buffer[i] - cLims[0]) / range - 0.5;
-        }
-        curve = new THREE.SplineCurve(
-          xDisplayDomainCoords.map(
-            (x, ind) => new THREE.Vector2(x, yDisplayDomainCoords[ind]),
-          ),
-        );
-        try {
-          points = curve.getSpacedPoints(numPointsInLine);
-        } catch (e) {
-          // If this fails, we've almost certainly hit NaN for the overlay species. Try to recover.
-          hitNaN();
-          yDisplayDomainCoords = yDisplayDomainCoords.map(() => 0);
-          curve = new THREE.SplineCurve(
-            xDisplayDomainCoords.map(
-              (x, ind) => new THREE.Vector2(x, yDisplayDomainCoords[ind]),
-            ),
-          );
-          points = curve.getSpacedPoints(numPointsInLine);
-        }
-        setLineXY(overlayLine, points);
-      }
+      updateLinePlot();
     }
 
     // If a vector field is requested, update arrows. They will already be set as visible.
@@ -4619,48 +5464,7 @@ async function VisualPDE(url) {
     ) {
       // Update the direction of each arrow using the b and a components of postTexture.
       getPostState();
-      let ind,
-        xComp,
-        yComp,
-        sizes = [];
-      for (const arrow of arrowGroup.children) {
-        ind = 4 * arrow.ind;
-        xComp = postBuffer[ind + 2];
-        yComp = postBuffer[ind + 3];
-        arrow.visible = postBuffer[ind + 1] <= 0.5;
-        arrow.lookAt(
-          arrow.position.x + xComp,
-          arrow.position.y + yComp,
-          arrow.position.z,
-        );
-        arrow.size = xComp ** 2 + yComp ** 2;
-        sizes.push(arrow.size);
-      }
-      let maxSize = 1;
-      switch (options.arrowScale) {
-        case "auto":
-          maxSize = Math.sqrt(Math.max(...sizes));
-          if (maxSize == 0) maxSize = 1;
-          for (const arrow of arrowGroup.children) {
-            const scale =
-              baseArrowScale * lerp(0.1, 1.5, Math.sqrt(arrow.size) / maxSize);
-            arrow.scale.set(scale, scale, scale);
-          }
-          break;
-        case "relative":
-          maxSize = arrowGroup.customMax > 0 ? arrowGroup.customMax : 1;
-          for (const arrow of arrowGroup.children) {
-            const scale =
-              baseArrowScale * lerp(0.1, 1.5, Math.sqrt(arrow.size) / maxSize);
-            arrow.scale.set(scale, scale, scale);
-          }
-          break;
-        case "none":
-          for (const arrow of arrowGroup.children) {
-            arrow.scale.set(baseArrowScale, baseArrowScale, baseArrowScale);
-          }
-          break;
-      }
+      updateArrows();
     }
 
     // If selected, update the time display.
@@ -4693,16 +5497,8 @@ async function VisualPDE(url) {
     renderer.render(scene, camera);
     if (takeAScreenshot) {
       takeAScreenshot = false;
-      var link = document.createElement("a");
-      link.download = "VisualPDEScreenshot.png";
       renderer.render(scene, camera);
-      link.href = renderer.domElement
-        .toDataURL()
-        .replace(
-          /^data:image\/?[A-z]*;base64,/,
-          "data:application/octet-stream;base64,",
-        );
-      link.click();
+      downloadScreenshot(renderer.domElement);
       setSizes();
       render();
     }
@@ -4737,17 +5533,11 @@ async function VisualPDE(url) {
         nYDisc,
         probeFieldBuffer,
       );
-      let dA;
-      if (options.dimension == 1) {
-        dA = uniforms.dx.value;
-      } else if (options.dimension == 2) {
-        dA = uniforms.dx.value * uniforms.dy.value;
-      }
       let total = 0;
       for (let i = 0; i < probeFieldBuffer.length; i += 4) {
         total += probeFieldBuffer[i] * (1 - probeFieldBuffer[i + 1]);
       }
-      total *= dA;
+      total *= areaElement();
       addProbeData(uniforms.t.value, total);
       updateProbeDisplay();
     }
@@ -4755,7 +5545,363 @@ async function VisualPDE(url) {
     frameCount = (frameCount + 1) % options.guiUpdatePeriod;
   }
 
+  // The WebGPU counterpart of render().
+  function renderWebGPU(isResetting) {
+    // WebGPU interpolates the plotted values itself, at the display's resolution, so
+    // gradients (for embossing and overlays) are taken at the simulation's resolution, as
+    // WebGL does when it isn't interpolating manually.
+    uniforms.dxUpscaledScale.value = 1;
+    uniforms.dyUpscaledScale.value = 1;
+    syncGpuParams();
+    const simValues = gpuUniformValues();
+    gpuDisplay.postprocess(
+      simValues,
+      Object.fromEntries(
+        POST_VALUES.entries.map(([name]) => [name, uniforms[name].value]),
+      ),
+    );
+    if (
+      options.autoSetColourRange &&
+      (isResetting || !(frameCount % options.guiUpdatePeriod))
+    ) {
+      setColourRangeSnap();
+    }
+    if (options.timeDisplay && !(frameCount % options.guiUpdatePeriod)) {
+      updateTimeDisplay();
+    }
+    if (options.plotType == "line") gpuUpdateLinePlot();
+    if (options.probing && readyForProbeUpdate()) gpuUpdateProbe();
+    if (options.integrate && !(frameCount % options.guiUpdatePeriod)) {
+      gpuUpdateIntegralDisplay();
+    }
+    if (
+      options.vectorField &&
+      arrowGroup &&
+      !(frameCount % options.guiUpdatePeriod)
+    ) {
+      gpuUpdateArrows();
+    }
+
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    const modelView = new THREE.Matrix4().multiplyMatrices(
+      camera.matrixWorldInverse,
+      domain.matrixWorld,
+    );
+    const size = gpuRenderSize.clone();
+    const background = scene.background ?? new THREE.Color(0, 0, 0);
+    gpuDisplay.draw({
+      simValues,
+      displayValues: {
+        ...Object.fromEntries(
+          DISPLAY_VALUES.entries.map(([name]) => [name, uniforms[name]?.value]),
+        ),
+        // Interpolate the plotted values except in automata mode, where cells should look
+        // like cells.
+        linearDisplay: !options.automataMode,
+      },
+      projection: camera.projectionMatrix.elements,
+      modelView: modelView.elements,
+      heightMode:
+        options.plotType == "surface" ? (options.customSurface ? 2 : 1) : 0,
+      background: [background.r, background.g, background.b, 1],
+      width: size.x,
+      height: size.y,
+      showDomain: domain.visible,
+      lines: [line, overlayLine]
+        .filter((l) => l.visible)
+        .map((l) => ({
+          modelView: new THREE.Matrix4().multiplyMatrices(
+            camera.matrixWorldInverse,
+            l.matrixWorld,
+          ).elements,
+          segments: l.geometry.attributes.instanceStart.data.array,
+          colours: l.material.vertexColors
+            ? l.geometry.attributes.instanceColorStart.data.array
+            : null,
+          colour: [...l.material.color.toArray(), l.material.opacity],
+          linewidth: l.material.linewidth,
+          // Dashes, as LineMaterial draws them (with the round ends given to the overlay's).
+          dashes: l.material.dashed
+            ? {
+                distances: l.geometry.attributes.instanceDistanceStart.data.array,
+                size: l.material.dashSize,
+                gap: l.material.gapSize,
+              }
+            : null,
+        })),
+      meshes: gpuArrowMeshes(),
+    });
+    gpuBackend.flush();
+    if (takeAScreenshot) {
+      // The canvas must be read in the same task as it was drawn to.
+      takeAScreenshot = false;
+      downloadScreenshot(canvas);
+    }
+    frameCount = (frameCount + 1) % options.guiUpdatePeriod;
+  }
+
+  // Downloads what's drawn on the canvas as a PNG.
+  function downloadScreenshot(canvasElement) {
+    const link = document.createElement("a");
+    link.download = "VisualPDEScreenshot.png";
+    link.href = canvasElement
+      .toDataURL()
+      .replace(
+        /^data:image\/?[A-z]*;base64,/,
+        "data:application/octet-stream;base64,",
+      );
+    link.click();
+  }
+
+  // Points and scales the vector field's arrows from postBuffer, which holds the
+  // post-processed values (with the vector components in b and a).
+  function updateArrows() {
+    let ind,
+      xComp,
+      yComp,
+      sizes = [];
+    for (const arrow of arrowGroup.children) {
+      ind = 4 * arrow.ind;
+      xComp = postBuffer[ind + 2];
+      yComp = postBuffer[ind + 3];
+      arrow.visible = postBuffer[ind + 1] <= 0.5;
+      arrow.lookAt(
+        arrow.position.x + xComp,
+        arrow.position.y + yComp,
+        arrow.position.z,
+      );
+      arrow.size = xComp ** 2 + yComp ** 2;
+      sizes.push(arrow.size);
+    }
+    let maxSize = 1;
+    switch (options.arrowScale) {
+      case "auto":
+        maxSize = Math.sqrt(Math.max(...sizes));
+        if (maxSize == 0) maxSize = 1;
+        for (const arrow of arrowGroup.children) {
+          const scale =
+            baseArrowScale * lerp(0.1, 1.5, Math.sqrt(arrow.size) / maxSize);
+          arrow.scale.set(scale, scale, scale);
+        }
+        break;
+      case "relative":
+        maxSize = arrowGroup.customMax > 0 ? arrowGroup.customMax : 1;
+        for (const arrow of arrowGroup.children) {
+          const scale =
+            baseArrowScale * lerp(0.1, 1.5, Math.sqrt(arrow.size) / maxSize);
+          arrow.scale.set(scale, scale, scale);
+        }
+        break;
+      case "none":
+        for (const arrow of arrowGroup.children) {
+          arrow.scale.set(baseArrowScale, baseArrowScale, baseArrowScale);
+        }
+        break;
+    }
+  }
+
+  // The probe's settings, as WebGL's probe material reads them from its uniforms.
+  function gpuProbeValues() {
+    return {
+      pointProbe: uniforms.pointProbe.value,
+      probeUVs: uniforms.probeUVs.value,
+      probeU: uniforms.probeU.value,
+      probeV: uniforms.probeV.value,
+    };
+  }
+
+  // Evaluates the probe on WebGPU and adds its value to the chart, as postprocess() and
+  // render() do on WebGL. The value is read back asynchronously, labelled with the time it
+  // was evaluated at.
+  // Probes the current state, adding the value to the probe's chart once it's read back.
+  // Probes may overlap, each capturing the state when it was made (so the chart's points are
+  // at the right times, e.g. t = 0 just after a reset); addProbeData drops any that come too
+  // soon after the last point.
+  function gpuUpdateProbe() {
+    // Not of a state about to be cleared (the clear probes the new one).
+    if (gpuClearPending) return;
+    const time = uniforms.t.value;
+    const generation = gpuReadbackGeneration;
+    gpuDisplay
+      .probe(gpuUniformValues(), gpuProbeValues(), areaElement())
+      .then((result) => {
+        // Dropped if the state or probe has been reset since.
+        if (!result || generation != gpuReadbackGeneration) return;
+        addProbeData(time, result[0]);
+        updateProbeDisplay();
+      });
+  }
+
+  // Updates the integral display from the GPU, as updateIntegralDisplay() does on WebGL.
+  function gpuUpdateIntegralDisplay() {
+    if (gpuClearPending) return;
+    const generation = gpuReadbackGeneration;
+    gpuIntegralReadback.request(
+      () => gpuDisplay.integral(areaElement()),
+      (total, again) => {
+        // Null if the grid has changed since the values were post-processed, and dropped if
+        // the state has been reset since.
+        if (total != null && generation == gpuReadbackGeneration) {
+          $("#integralValue").html(formatLabelNum(total, 4));
+          checkColourbarPosition();
+        }
+        if (again && options.integrate) gpuUpdateIntegralDisplay();
+      },
+    );
+  }
+
+  // Reads the post-processed values back for the vector field on WebGPU, then points the
+  // arrows. As for line plots, the arrows lag the simulation by a frame or so.
+  function gpuUpdateArrows() {
+    gpuArrowReadback.request(
+      () => gpuDisplay.readPost(),
+      (data, again) => {
+        // Read again if asked to meanwhile, unless drawing (which reads again itself).
+        // Null if the grid has changed since the values were post-processed.
+        if (!data || !arrowGroup) {
+          if (again) gpuUpdateArrows();
+          return;
+        }
+        const before = arrowsSnapshot();
+        postBuffer = data;
+        updateArrows();
+        // A paused simulation only draws on demand, so draw the arrows if they've changed
+        // (with the values, or with options such as their scaling), but not otherwise,
+        // which would just read the same values back again.
+        if (!isRunning && !sameValues(arrowsSnapshot(), before)) render();
+        else if (again) gpuUpdateArrows();
+      },
+    );
+  }
+
+  // The vector field's arrows, as instanced meshes for WebGPU's display: one for the tails
+  // and one for the heads.
+  function gpuArrowMeshes() {
+    if (!options.vectorField || !arrowGroup?.visible) return [];
+    const arrows = arrowGroup.children.filter((arrow) => arrow.visible);
+    const colour = [...arrowMaterial.color.toArray(), arrowMaterial.opacity];
+    return [0, 1].map((part) => {
+      const matrices = new Float32Array(16 * arrows.length);
+      arrows.forEach((arrow, k) =>
+        matrices.set(arrow.children[part].matrixWorld.elements, 16 * k),
+      );
+      return {
+        geometry: part == 0 ? tailGeometry : headGeometry,
+        matrices,
+        viewMatrix: camera.matrixWorldInverse.elements,
+        colour,
+      };
+    });
+  }
+
+  // Reads the post-processed values back for a line plot on WebGPU, then updates the line
+  // from them. Readback is asynchronous, so the line lags the simulation by a frame or so.
+  function gpuUpdateLinePlot() {
+    gpuLineReadback.request(
+      () => gpuDisplay.readPost(),
+      (data, again) => {
+        // Read again if asked to meanwhile, unless drawing (which reads again itself).
+        // Null if the grid has changed since the values were post-processed.
+        if (!data || data.length != buffer.length) {
+          if (again) gpuUpdateLinePlot();
+          return;
+        }
+        // Only needed when paused (below), and costly to take each frame while running.
+        const before = isRunning ? null : lineSnapshot();
+        buffer.set(data);
+        bufferFilled = true;
+        updateLinePlot();
+        // A paused simulation only draws on demand, so draw the line if it's changed (with
+        // the values, or with options such as the colour range), but not otherwise, which
+        // would just read the same values back again.
+        if (before && !sameValues(lineSnapshot(), before)) render();
+        else if (again) gpuUpdateLinePlot();
+      },
+    );
+  }
+
+  // Copies of the line plot's (and any overlay line's) points and colours, as drawn.
+  function lineSnapshot() {
+    const attributes = ["instanceStart", "instanceEnd", "instanceColorStart", "instanceColorEnd"];
+    return [line, options.overlay ? overlayLine : null]
+      .filter(Boolean)
+      .flatMap((lineObj) => attributes.map((name) => lineObj.geometry.attributes[name]))
+      .flatMap((attribute) => (attribute ? Array.from(attribute.data.array) : []));
+  }
+
+  // The arrows' directions, sizes and visibility, as drawn.
+  function arrowsSnapshot() {
+    return arrowGroup.children.flatMap((arrow) => [
+      ...arrow.quaternion.toArray(),
+      ...arrow.scale.toArray(),
+      arrow.visible ? 1 : 0,
+    ]);
+  }
+
+  // Sets the line plot's (and any overlay line's) points and colours from buffer, which
+  // holds the post-processed values.
+  function updateLinePlot() {
+    let ind = 0;
+    var range = cLims[1] - cLims[0];
+    range = range == 0 ? 0.5 : range;
+    for (let i = 0; i < buffer.length; i += 4) {
+      // Set the height.
+      yDisplayDomainCoords[ind++] = (buffer[i] - cLims[0]) / range - 0.5;
+    }
+    // Use spline-smoothed points for plotting.
+    let curve = new THREE.SplineCurve(
+      xDisplayDomainCoords.map(
+        (x, ind) => new THREE.Vector2(x, yDisplayDomainCoords[ind]),
+      ),
+    );
+    let points;
+    try {
+      points = curve.getSpacedPoints(numPointsInLine);
+    } catch (e) {
+      // If this fails, we've almost certainly hit NaN. Try to recover.
+      hitNaN();
+      yDisplayDomainCoords = yDisplayDomainCoords.map(() => 0);
+      curve = new THREE.SplineCurve(
+        xDisplayDomainCoords.map(
+          (x, ind) => new THREE.Vector2(x, yDisplayDomainCoords[ind]),
+        ),
+      );
+      points = curve.getSpacedPoints(numPointsInLine);
+    }
+    setLineXY(line, points);
+    setLineColour(line, points);
+    if (options.overlay) {
+      ind = 0;
+      for (let i = 2; i < 4 * nXDisc; i += 4) {
+        yDisplayDomainCoords[ind++] = (buffer[i] - cLims[0]) / range - 0.5;
+      }
+      curve = new THREE.SplineCurve(
+        xDisplayDomainCoords.map(
+          (x, ind) => new THREE.Vector2(x, yDisplayDomainCoords[ind]),
+        ),
+      );
+      try {
+        points = curve.getSpacedPoints(numPointsInLine);
+      } catch (e) {
+        // If this fails, we've almost certainly hit NaN for the overlay species. Try to recover.
+        hitNaN();
+        yDisplayDomainCoords = yDisplayDomainCoords.map(() => 0);
+        curve = new THREE.SplineCurve(
+          xDisplayDomainCoords.map(
+            (x, ind) => new THREE.Vector2(x, yDisplayDomainCoords[ind]),
+          ),
+        );
+        points = curve.getSpacedPoints(numPointsInLine);
+      }
+      setLineXY(overlayLine, points);
+    }
+  }
+
   function postprocess(updateProbeXY = false) {
+    // WebGPU post-processes while rendering (see renderWebGPU), and sets the probe's position
+    // where it's picked (see addProbeTargetButton).
+    if (gpuBackend) return;
     simDomain.material = postMaterial;
     // The real 8-species state lives in mrtSimTextures once numGroups>1. textureSourceGroup1
     // is bound here (used by both postMaterial's computeDisplayFunShaderMidMRT and, via the
@@ -4844,11 +5990,51 @@ async function VisualPDE(url) {
     }
   }
 
+  // Rounds brush coordinates to near-pixel coordinates.
+  function snapBrushCoords(x, y) {
+    if (options.automataMode) {
+      return [
+        (Math.ceil(x * nXDisc) - 0.5) / nXDisc,
+        (Math.ceil(y * nYDisc) - 0.5) / nYDisc,
+      ];
+    }
+    return [Math.round(x * nXDisc) / nXDisc, Math.round(y * nYDisc) / nYDisc];
+  }
+
   function setBrushCoords(event, container) {
     // Set the brush coordinates to the mouse position, and return whether we're in the container.
     var cRect = container.getBoundingClientRect();
     let x = (event.clientX - cRect.x) / cRect.width;
     let y = 1 - (event.clientY - cRect.y) / cRect.height;
+    if (options.plotType == "surface" && gpuBackend) {
+      // As below, but read back asynchronously, so until the result arrives the brush is
+      // placed off the domain, where it does nothing.
+      camera.setViewOffset(
+        cRect.width,
+        cRect.height,
+        Math.floor(event.clientX - cRect.x),
+        Math.floor(event.clientY - cRect.y),
+        1,
+        1,
+      );
+      const projection = camera.projectionMatrix.elements.slice();
+      camera.clearViewOffset();
+      scene.updateMatrixWorld();
+      camera.updateMatrixWorld();
+      const modelView = new THREE.Matrix4().multiplyMatrices(
+        camera.matrixWorldInverse,
+        domain.matrixWorld,
+      ).elements;
+      uniforms.brushCoords.value = new THREE.Vector2(-10, -10);
+      gpuDisplay
+        .pick(projection, modelView, options.customSurface ? 2 : 1)
+        .then((uv) => {
+          if (!uv) return;
+          const [u, v] = snapBrushCoords(uv[0], uv[1]);
+          uniforms.brushCoords.value = new THREE.Vector2(u, v);
+        });
+      return true;
+    }
     if (options.plotType == "surface") {
       // If we're in 3D, we'll do some GPU-side raycasting to find the coordinates.
       camera.setViewOffset(
@@ -4880,14 +6066,7 @@ async function VisualPDE(url) {
       x = (x - 0.5) / camera.zoom + 0.5;
       y = 0.5;
     }
-    // Round to near-pixel coordinates.
-    if (options.automataMode) {
-      x = (Math.ceil(x * nXDisc) - 0.5) / nXDisc;
-      y = (Math.ceil(y * nYDisc) - 0.5) / nYDisc;
-    } else {
-      x = Math.round(x * nXDisc) / nXDisc;
-      y = Math.round(y * nYDisc) / nYDisc;
-    }
+    [x, y] = snapBrushCoords(x, y);
     uniforms.brushCoords.value = new THREE.Vector2(x, y);
     return 0 <= x && x <= 1 && 0 <= y && y <= 1;
   }
@@ -4896,9 +6075,7 @@ async function VisualPDE(url) {
    * Creates the 5-slot ping-pong render target array used by a single texture group (one
    * texture holding up to CHANNELS_PER_GROUP species in its r,g,b,a channels): a "current"
    * target plus 4 history/stage-buffer clones, which between them cover every timestepping
-   * scheme's needs (Forward Euler needs 2, RK4 needs all 5). Factored out so the always-
-   * present group 0 (simTextures) and, once implemented, any future >8-species upgrade's
-   * additional groups can all share this logic.
+   * scheme's needs (Forward Euler needs 2, RK4 needs all 5).
    * @param {number} width
    * @param {number} height
    * @param {Object} opts - THREE.WebGLRenderTarget options (format/type/filtering).
@@ -5012,19 +6189,68 @@ async function VisualPDE(url) {
   }
 
   function clearTextures() {
+    if (gpuBackend) {
+      // The pipelines may still be building (e.g. just after loading a preset), in which
+      // case clear once they're ready.
+      // Only the initial conditions' pipeline is needed, so a simulation whose timestepping
+      // failed to build (e.g. a typo) is still reset, as on WebGL.
+      if (!gpuBackend.canClear()) {
+        gpuClearPending = true;
+        // If the initial conditions failed to build, say why, and clear once they've been
+        // fixed (see onInstalled).
+        if (gpuBackend.clearFailed()) {
+          if (gpuClearError) onGpuBuildError("clear", gpuClearError);
+          gpuClearError = null;
+          return;
+        }
+        gpuBackend.whenReady().then(() => {
+          // Unless already made (when the pipelines were installed).
+          if (gpuClearPending) clearTextures();
+        });
+        return;
+      }
+      gpuClearError = null;
+      const deferred = gpuClearPending;
+      gpuClearPending = false;
+      syncGpuParams();
+      if (checkpointExists && options.resetFromCheckpoints) {
+        // As WebGL draws checkpointTexture (with setStretchOrCropTexture's fit).
+        gpuBackend.restoreCheckpoint({
+          groups: [
+            checkpointTexture.image.data,
+            checkpointTextureGroup1?.image.data,
+          ],
+          width: checkpointTexture.image.width,
+          height: checkpointTexture.image.height,
+          repeat: checkpointTexture.repeat.toArray(),
+          offset: checkpointTexture.offset.toArray(),
+          linear: checkpointTexture.magFilter == THREE.LinearFilter,
+        });
+      } else {
+        gpuBackend.clear(gpuUniformValues());
+      }
+      // A deferred clear replaces whatever state values were found from since the reset.
+      gpuDisplay?.discardMinMax();
+      // As resetSim() does, but here too in case this clear was deferred until after it.
+      if (shaderContainsGlobalIntegral) updateGlobalIntegral();
+      gpuBackend.flush();
+      if (deferred) {
+        // Drawn as the reset's own drawing (made before this clear) would have been, updating
+        // everything that's only updated every few frames (arrows, the colour range, ...).
+        frameCount = 0;
+        render(true);
+      } else {
+        render();
+      }
+      return;
+    }
     setRenderSizeToDisc();
     const isMRT = numGroups(Number(options.numSpecies)) > 1;
-    // If restoring a checkpoint captured/loaded while numGroups was 1 (no group-1 data) but
-    // numSpecies is now >4, species 5-8 restore to zero rather than being left with whatever
-    // a single-output material would otherwise leave in that attachment (undefined/stale
-    // data) - created fresh each time (a reset-to-checkpoint is an explicit, infrequent user
-    // action, not a per-frame one) and disposed right after use, below.
+    // A checkpoint without group 1 (saved with numSpecies<=4) restores species 5-8 to zero.
     let tempZeroGroup1Tex;
     if (checkpointExists && options.resetFromCheckpoints) {
       if (isMRT) {
-        // checkpointMaterial (plain MeshBasicMaterial) can only sample one texture/write
-        // one output - use checkpointMaterialMRT (Stage 11.5 of the 8-species upgrade)
-        // instead, which samples both checkpoint textures and writes both attachments.
+        // checkpointMaterial can only write one output, so use checkpointMaterialMRT.
         if (checkpointTextureGroup1 == null) {
           tempZeroGroup1Tex = new THREE.DataTexture(
             new Float32Array(
@@ -5056,9 +6282,8 @@ async function VisualPDE(url) {
     } else {
       simDomain.material = clearMaterial;
     }
-    // The real 8-species state lives in mrtSimTextures once numGroups>1 (see timestep()'s
-    // "Euler" case) - clearMaterial's MRT shader (Stage 7) writes both attachments in one
-    // render call per slot.
+    // Once numGroups>1, the state lives in mrtSimTextures, and clearMaterial writes both
+    // groups.
     (isMRT ? mrtSimTextures : simTextures).forEach((tex) => {
       renderer.setRenderTarget(tex);
       renderer.render(simScene, simCamera);
@@ -5102,6 +6327,9 @@ async function VisualPDE(url) {
     frameCount = 0;
     canAutoPause = true;
     updateTimeDisplay();
+    // The values found from the state being replaced no longer apply.
+    gpuDisplay?.discardMinMax();
+    gpuReadbackGeneration++;
     clearTextures();
     clearProbe();
     if (shaderContainsGlobalIntegral) {
@@ -5110,6 +6338,7 @@ async function VisualPDE(url) {
     render(true);
     // Reset time-tracking stats.
     lastT = uniforms.t.value;
+    lastStepsTaken = stepsTaken;
     lastTime = performance.now();
     // Start a timer that checks for NaNs every second.
     shouldCheckNaN = true;
@@ -5129,10 +6358,7 @@ async function VisualPDE(url) {
     // Prepare the QFUN string.
     out += "float QFUN = " + parseShaderString(options.reactionStr_4) + ";\n";
 
-    // Species 5-8, only relevant once numGroups(numSpecies)>1 (numSpecies>4). Kept
-    // separate from the 4 hardcoded lines above (rather than folding everything into one
-    // generalized loop) so the numSpecies<=4 output is provably unchanged - this loop's
-    // range is empty whenever numSpecies<=4.
+    // Species 5-8, if numSpecies>4.
     const numSpecies = Number(options.numSpecies);
     for (let i = 4; i < numSpecies; i++) {
       out +=
@@ -5146,9 +6372,8 @@ async function VisualPDE(url) {
     return out;
   }
 
-  // Shared per-coefficient body extracted from parseNormalDiffusionStrings/
-  // parseCrossDiffusionStrings' tuple loops (unchanged logic, just factored out so the new
-  // species-5-8/cross-group loops below can reuse it without duplicating it).
+  // The shader defining one diffusion coefficient and its x and y components and
+  // derivatives, used by parseNormalDiffusionStrings and parseCrossDiffusionStrings.
   function diffusionTupleToShader(str, label) {
     let out = "";
     let stry;
@@ -5192,10 +6417,7 @@ async function VisualPDE(url) {
       out += diffusionTupleToShader(str, label);
     }
 
-    // Species 5-8 self-diffusion, only relevant once numGroups(numSpecies)>1 (numSpecies>4).
-    // Kept separate from the tuples array above (rather than folding into one generalized
-    // loop) so the numSpecies<=4 output is provably unchanged - this loop's range is empty
-    // whenever numSpecies<=4.
+    // Species 5-8 self-diffusion, if numSpecies>4.
     const numSpecies = Number(options.numSpecies);
     for (let i = 4; i < numSpecies; i++) {
       out += diffusionTupleToShader(
@@ -5260,47 +6482,6 @@ async function VisualPDE(url) {
     return out;
   }
 
-  function nonConstantDiffusionEvaluateInSpaceStr(str, label) {
-    let out = "";
-    let xRegex = /\bx\b/g;
-    let yRegex = /\by\b/g;
-    let uvwqRegex = /\buvwq\.\b/g;
-
-    out += "float D" + label + " = " + str;
-    out +=
-      "float D" +
-      label +
-      "L = " +
-      str.replaceAll(xRegex, "(x-dx)").replaceAll(uvwqRegex, "uvwqL.");
-    out +=
-      "float D" +
-      label +
-      "R = " +
-      str.replaceAll(xRegex, "(x+dx)").replaceAll(uvwqRegex, "uvwqR.");
-    out +=
-      "float D" +
-      label +
-      "T = " +
-      str.replaceAll(yRegex, "(y+dy)").replaceAll(uvwqRegex, "uvwqT.");
-    out +=
-      "float D" +
-      label +
-      "B = " +
-      str.replaceAll(yRegex, "(y-dy)").replaceAll(uvwqRegex, "uvwqB.");
-    return out;
-  }
-
-  // Set the y diffusion coefficients to be equal to the x counterparts.
-  function setEqualYDiffusionCoefficientsShader(label) {
-    let out = "";
-    out += "float D" + label + "y = D" + label + "x;\n";
-    out += "float D" + label + "yL = D" + label + "xL;\n";
-    out += "float D" + label + "yR = D" + label + "xR;\n";
-    out += "float D" + label + "yT = D" + label + "xT;\n";
-    out += "float D" + label + "yB = D" + label + "xB;\n";
-    return out;
-  }
-
   function parseShaderString(str, allowIntegrals = true) {
     // Parse a string into valid GLSL by replacing u,v,^, and integers.
     // Pad the string.
@@ -5321,30 +6502,14 @@ async function VisualPDE(url) {
       );
     });
 
-    // Replace each Int(expression) with the globalIntegralValueN uniform holding its
-    // current value, N being whichever of the (at most 4) slots reconcileGlobalIntegrals()
-    // has assigned that expression to. reconcileGlobalIntegrals() always runs earlier in
-    // the same shader-rebuild call than parseShaderString(), so the slot should always be
-    // found; fall back to "0.0" (mirroring expandDependentExpressions' degrade-to-"0.0" for
-    // cyclic expressions) if it somehow isn't, e.g. a slot that overflowed the max of 4. Must
-    // run after macro substitution above - reconcileGlobalIntegrals() scans every field's raw
-    // text (including a macro's own definition in options.expressions) for Int(...), so a
-    // macro like "myMacro = u + Int(u)" already gets "u" assigned a slot; if this ran before
-    // macro substitution, an Int(...) that only exists *inside* a macro's definition (only
-    // appearing here once "myMacro" gets expanded to "(u + Int(u))") would never be resolved,
-    // reaching the shader compiler as literal, invalid "Int(u)" text. Still runs before
-    // anything below that could otherwise mangle the raw text inside "Int(...)" (e.g. species
-    // substitution) - the lookup here needs to see the same canonical text
-    // reconcileGlobalIntegrals() saw. The result is a bare identifier, immune to every later
-    // substitution pass.
+    // Replace each Int(expression) with the globalIntegralValueN uniform that
+    // reconcileGlobalIntegrals() has assigned it, or 0.0 if it has none (e.g. there are more
+    // than 4). This comes after macro substitution, so that it sees any Int(...) in a macro,
+    // and before anything below alters the text inside Int(...), so that it sees what
+    // reconcileGlobalIntegrals() saw.
     //
-    // allowIntegrals is false only for initial conditions (setClearShader) - domain integrals
-    // aren't computed until the simulation is actually running (they're derived from the
-    // current state, which doesn't exist yet at t=0, before the very first timestep), so
-    // there's no meaningful value Int(...) could resolve to there. Rather than let that reach
-    // the shader compiler as a reference to a uniform initCond's shader never declares
-    // (a confusing "undefined identifier" GLSL compile error), degrade straight to "0.0" and
-    // explain why via throwError.
+    // Integrals aren't available in initial conditions (allowIntegrals is false), as there is
+    // no state to integrate yet, so are replaced by 0.0 with an error explaining why.
     str = replaceIntCalls(str, (expr) => {
       if (!allowIntegrals) {
         throwError(
@@ -5368,6 +6533,23 @@ async function VisualPDE(url) {
     str = replaceGauss(str);
     str = replaceBump(str);
     str = replaceWhiteNoise(str);
+
+    // Expand derivatives of expressions, (E)_x etc., into differences of E at neighbouring
+    // nodes (see derivatives.js). This comes after the replacements above, which make
+    // dependence on x, y and RANDN explicit, and before anything below turns species into
+    // GLSL. Images' implicit (x,y) are made explicit for the same reason, but only here, so
+    // that other expressions are unchanged. The node tokens that this leaves are resolved by
+    // each shader (see insertStateStencil and simReactionStencil).
+    if (containsDerivatives(str, { species: listOfSpecies })) {
+      str = str.replaceAll(/\b(I_[ST][RBGA]?\b)\s*(?!\()/g, "$1(x,y) ");
+      try {
+        str = expandDerivatives(str, { species: listOfSpecies });
+      } catch (error) {
+        if (!(error instanceof DerivativeError)) throw error;
+        throwError(error.message);
+        return " 0.0 ";
+      }
+    }
 
     // Replace species[x,y] with a texture lookup. Note that this regex doesn't handle
     // x being an expression containing a comma.
@@ -5462,45 +6644,9 @@ async function VisualPDE(url) {
     return str;
   }
 
-  function replaceBinOperator(str, op, form) {
-    // Take a string and replace all instances of op with form,
-    // matching balanced brackets.
-    const needsEscaping = "^*".includes(op);
-    if (str.indexOf(op) > -1) {
-      let tab = [];
-      let joker = "___joker___";
-      while (str.indexOf("(") > -1) {
-        str = str.replace(/(\([^\(\)]*\))/g, function (m, t) {
-          tab.push(t);
-          return joker + (tab.length - 1);
-        });
-      }
-
-      tab.push(str);
-      str = joker + (tab.length - 1);
-      let regex;
-      if (needsEscaping) {
-        regex = new RegExp("([\\w.]*)\\s*\\" + op + "\\s*(-?[\\w.]*)", "g");
-      } else {
-        regex = new RegExp("([\\w.]*)\\s*" + op + "\\s*(-?[\\w.]*)", "g");
-      }
-      while (str.indexOf(joker) > -1) {
-        str = str.replace(new RegExp(joker + "(\\w+)", "g"), function (m, d) {
-          return tab[d] ? tab[d].replace(regex, form) : "";
-        });
-      }
-    }
-    return str;
-  }
-
   /**
    * Builds the Neumann/Ghost/Dirichlet/Robin shader blocks and edge-clamp flags for a given
-   * list of (0-based) species indices, mirroring setRDEquations()'s own group-0 blocks
-   * (which remain untouched, literal code) exactly - same conditions, same order, same
-   * helper functions (robinUpdateShader/ghostUpdateShader/dirichletUpdateShader/
-   * parseRobinRHS/parseDirichletRHS, all already index-generic). Used for species 5-8
-   * (group 1) so group 0's already-correct, byte-for-byte-preserved blocks don't need to be
-   * touched or risk being altered by a shared/generalized loop.
+   * list of (0-based) species indices, as setRDEquations() does for species 1-4.
    * @param {number[]} indices - 0-based species indices to build BCs for (e.g. [4,5,6,7]).
    * @returns {{neumannShader: string, ghostShader: string, dirichletShader: string, robinShader: string, edgeClampSpeciesH: Object<number,boolean>, edgeClampSpeciesV: Object<number,boolean>}}
    */
@@ -5652,162 +6798,214 @@ async function VisualPDE(url) {
     };
   }
 
+  // Resolves the tokens left by derivatives of expressions (see expandDerivatives) in str,
+  // for code that has no stencil to read neighbours from: derivatives that only shift x and
+  // y are fine, but any that involve the species are reported as unsupported in `where`.
+  function speciesFreeDerivativesOnly(str, where) {
+    if (nodeTokenOffsets(str).length) {
+      throwError(
+        "Derivatives of expressions that involve the species, such as (u^2)_x, can't be used in " +
+          where +
+          ".",
+      );
+    }
+    return resolveStencilTokens(str, { node: () => "0.0", hx: "dx", hy: "dy" });
+  }
+
+  // The type of boundary condition ("periodic", "neumann", "robin", "dirichlet" or "ghost")
+  // on each edge, {L, R, T, B}, of the species with 0-based index ind, with the value given
+  // for combinations of conditions. Edges that a combination doesn't mention are periodic.
+  function edgeConditionsOfSpecies(ind) {
+    const bc = options["boundaryConditions_" + (ind + 1)];
+    const all = (type) => ({ L: { type }, R: { type }, T: { type }, B: { type } });
+    if (bc != "combo") return all(bc ?? "periodic");
+    const conditions = all("periodic");
+    const matches = (options["comboStr_" + (ind + 1)] + ";").matchAll(
+      /(Left|Right|Top|Bottom)\s*:\s*(Neumann|Robin|Dirichlet|Ghost)\s*=([^;]*);/gi,
+    );
+    for (const m of matches) {
+      conditions[m[1][0].toUpperCase()] = { type: m[2].toLowerCase(), value: m[3] };
+    }
+    return conditions;
+  }
+
+  // The rule that extendedGhostShader fills in the stencil beyond each edge of the domain
+  // with, for the species with 0-based index ind, from its boundary conditions.
+  function edgeRulesOfSpecies(ind) {
+    const rules = {};
+    for (const [side, { type, value }] of Object.entries(edgeConditionsOfSpecies(ind))) {
+      if (type == "ghost") {
+        rules[side] = {
+          type,
+          value: speciesFreeDerivativesOnly(parseShaderString(value), "boundary conditions"),
+        };
+      } else if (type == "neumann" || type == "robin") {
+        rules[side] = { type: "reflect" };
+      } else {
+        rules[side] = { type };
+      }
+    }
+    return rules;
+  }
+
+  // Fills in STATE_STENCIL (and STATE_STENCIL_GROUP1) in a shader that reads the state
+  // directly, once its expressions have been substituted, with each species group's stencil
+  // locals (see stateStencilShader), including any points that the derivatives of
+  // expressions in it use, and reads their node tokens from those locals.
+  //   textures: the samplers holding each group's state.
+  //   fetch: the function reading them ("texture2D" or "textureBilinear").
+  //   texel: the state's texel size, as a vec2.
+  //   coords, h, aligned: as for stateStencilShader.
+  function insertStateStencil(
+    shader,
+    { textures, fetch, texel, coords, h = ["dx", "dy"], aligned = true },
+  ) {
+    const points = nodeTokenOffsets(shader);
+    const twoD = options.dimension > 1;
+    // In a domain given by an indicator function, only the Neumann species are extrapolated,
+    // as every node outside the domain holds the value of each Dirichlet species' condition.
+    const customDomain = options.domainViaIndicatorFun && aligned;
+    const step = ["step_x", "step_y"];
+    // In such a domain, the indicator can read any group's species, so every group's stencil
+    // is fetched before the tests of where the edges are, which all groups share, and those
+    // come before any group's stencil is extrapolated.
+    const tests = customDomain
+      ? outsideTests((q, axis) => indicatorOutsideTest(q, axis, { step, h }))
+      : undefined;
+    const stencils = [];
+    for (const [g, placeholder] of [
+      [0, /\bSTATE_STENCIL\b/],
+      [1, /\bSTATE_STENCIL_GROUP1\b/],
+    ]) {
+      if (!placeholder.test(shader)) continue;
+      const masks = {};
+      for (const side of ["L", "R", "T", "B"]) {
+        const channels = [0, 1, 2, 3].map((c) => {
+          const type = edgeConditionsOfSpecies(4 * g + c)[side].type;
+          if (customDomain) return type == "neumann" ? "1.0" : "0.0";
+          return type == "periodic" ? "0.0" : "1.0";
+        });
+        masks[side] = channels.includes("1.0")
+          ? "vec4(" + channels.join(", ") + ")"
+          : "vec4(0.0)";
+      }
+      const stencil = stateStencilShader({
+        prefix: g == 0 ? "uvwq" : "uvwq2",
+        fetch: (c) => `${fetch}(${textures[g]}, ${c})`,
+        coords,
+        texel,
+        h,
+        points,
+        masks,
+        twoD,
+        aligned,
+        outside: tests && ((q, axis) => indicatorOutsideTest(q, axis, { step, h })),
+        tests,
+        phases: customDomain,
+      });
+      stencils.push({ placeholder, stencil });
+    }
+    stencils.forEach(({ placeholder, stencil }, k) => {
+      let code = stencil;
+      if (customDomain) {
+        code =
+          k == 0
+            ? stencils.map(({ stencil }) => stencil.fetches).join("") +
+              tests.declarations() +
+              stencil.rest
+            : stencil.rest;
+      }
+      shader = shader.replace(placeholder, () => code);
+    });
+    const node = (s, i, j) =>
+      stencilPrefixForSpecies(listOfSpecies[s]) +
+      stencilName(i, j) +
+      "." +
+      speciesToChannelChar(listOfSpecies[s]);
+    return resolveStencilTokens(shader, { node, hx: h[0], hy: h[1] });
+  }
+
+  // GLSL for whether the node at offset q (in nodes, along the given axis) is outside a domain
+  // given by an indicator function, generalising the test that RDShaderRobinCustomDomainX/Y
+  // make for L, R, T and B: the indicator is evaluated |t| + 0.25 nodes along the axis (as
+  // at x - 1.25*dx for L), with the species at that node, and nodes on or beyond the edges
+  // of the rectangle are outside, as getModifiedDomainIndicatorFun makes them.
+  //   step: the offset between nodes in texture coordinates; h: their spacing.
+  function indicatorOutsideTest(q, axis, { step = ["step_x", "step_y"], h = ["dx", "dy"] } = {}) {
+    const indicator = speciesFreeDerivativesOnly(
+      parseShaderString(options.domainIndicatorFun),
+      "the domain's indicator function",
+    );
+    const shift = q.map((c, a) => (a == axis ? c + Math.sign(c) * 0.25 : c));
+    const name = stencilName(...q);
+    const shifted = (c, k) =>
+      k == 0 ? c : `(${c}${k < 0 ? "-" : "+"}${Math.abs(k)}*${h["xy".indexOf(c)]})`;
+    const at = indicator
+      .replaceAll(/\bx\b/g, () => shifted("x", shift[0]))
+      .replaceAll(/\by\b/g, () => shifted("y", shift[1]))
+      .replaceAll(/\buvwq\./g, `uvwq${name}.`)
+      .replaceAll(/\buvwq2\./g, `uvwq2${name}.`);
+    const c = "xy"[axis];
+    const position = `(textureCoords.${c} + ${q[axis].toFixed(1)}*${step[axis]})`;
+    return (
+      `(float(${at}) <= 0.0 || ${position} - ${step[axis]} < 0.0 || ` +
+      `${position} + ${step[axis]} > 1.0)`
+    );
+  }
+
+  // Reads the node tokens left by derivatives of expressions in the simulation's reaction
+  // terms (see expandDerivatives) from computeRHS's stencil locals, which hold the neighbours
+  // once the boundary conditions have been applied. Returns that code, preceded by the code
+  // that fills in any points beyond the first ring wherever they lie beyond the edges, and the
+  // points that the templates need to add to the 9 they fetch (see addStencilPoints).
+  function simReactionStencil(reactionShader) {
+    const twoD = options.dimension > 1;
+    const customDomain = options.domainViaIndicatorFun;
+    const points = stencilClosure(nodeTokenOffsets(reactionShader), twoD, { customDomain });
+    const used = new Set(
+      [...reactionShader.matchAll(/\bvpdeN_(\d+)_/g)].map((m) => Number(m[1])),
+    );
+    const numSpeciesInGroups = 4 * numGroups(Number(options.numSpecies));
+    const species = [...used]
+      .filter((ind) => ind < numSpeciesInGroups)
+      .sort((a, b) => a - b)
+      .map((ind) => ({
+        prefix: stencilPrefixForSpecies(listOfSpecies[ind]),
+        channel: speciesToChannelChar(listOfSpecies[ind]),
+        name: listOfSpecies[ind],
+        rules: edgeRulesOfSpecies(ind),
+      }));
+    const node = (s, i, j) =>
+      stencilPrefixForSpecies(listOfSpecies[s]) +
+      stencilName(i, j) +
+      "." +
+      speciesToChannelChar(listOfSpecies[s]);
+    return {
+      shader:
+        extendedGhostShader(
+          points,
+          species,
+          twoD,
+          customDomain ? { outside: (q, axis) => indicatorOutsideTest(q, axis) } : undefined,
+        ) +
+        resolveStencilTokens(reactionShader, { node, hx: "dx", hy: "dy" }),
+      extra: extraStencilPoints(points),
+    };
+  }
+
   function setRDEquations() {
     // Must run before anything below that could reference an Int(...) expression - see
     // reconcileGlobalIntegrals().
     reconcileGlobalIntegrals();
-    let neumannShader = "";
-    let ghostShader = "";
-    let dirichletShader = "";
-    let robinShader = "";
     let diffusionShader = "";
     let algebraicShader = "";
     let clampShader = "";
 
-    let edgeClampSpeciesH = [false, false, false, false];
-    let edgeClampSpeciesV = [false, false, false, false];
-
-    const BCStrs = [
-      options.boundaryConditions_1,
-      options.boundaryConditions_2,
-      options.boundaryConditions_3,
-      options.boundaryConditions_4,
-    ];
-    const NStrs = [
-      options.neumannStr_1,
-      options.neumannStr_2,
-      options.neumannStr_3,
-      options.neumannStr_4,
-    ];
-    const MStrs = [
-      options.comboStr_1,
-      options.comboStr_2,
-      options.comboStr_3,
-      options.comboStr_4,
-    ].map((s) => s + ";");
-    const DStrs = [
-      options.dirichletStr_1,
-      options.dirichletStr_2,
-      options.dirichletStr_3,
-      options.dirichletStr_4,
-    ];
-    const RStrs = [
-      options.robinStr_1,
-      options.robinStr_2,
-      options.robinStr_3,
-      options.robinStr_4,
-    ];
-
-    // Create a Neumann shader block for each species separately, which is just a special case of Robin.
-    BCStrs.forEach(function (str, ind) {
-      if (str == "neumann") {
-        edgeClampSpeciesH[ind] = true;
-        edgeClampSpeciesV[ind] = true;
-        neumannShader += parseRobinRHS(NStrs[ind], listOfSpecies[ind]);
-        if (!options.domainViaIndicatorFun) {
-          neumannShader += robinUpdateShader(ind);
-        } else {
-          neumannShader += robinUpdateShaderCustomDomain(ind);
-        }
-      } else if (str == "combo") {
-        [
-          ...MStrs[ind].matchAll(
-            /(Left|Right|Top|Bottom)\s*:\s*Neumann\s*=([^;]*);/gi,
-          ),
-        ].forEach(function (m) {
-          const side = m[1][0].toUpperCase();
-          neumannShader += parseRobinRHS(m[2], listOfSpecies[ind], side);
-          neumannShader += robinUpdateShader(ind, side);
-          if (["L", "R"].includes(side)) edgeClampSpeciesH[ind] = true;
-          if (["T", "B"].includes(side)) edgeClampSpeciesV[ind] = true;
-        });
-      }
-    });
-
-    // Create a Ghost shader block for each species separately.
-    BCStrs.forEach(function (str, ind) {
-      if (str == "combo") {
-        [
-          ...MStrs[ind].matchAll(
-            /(Left|Right|Top|Bottom)\s*:\s*Ghost\s*=([^;]*);/gi,
-          ),
-        ].forEach(function (m) {
-          const side = m[1][0].toUpperCase();
-          ghostShader += ghostUpdateShader(ind, side, parseShaderString(m[2]));
-          if (["L", "R"].includes(side)) edgeClampSpeciesH[ind] = true;
-          if (["T", "B"].includes(side)) edgeClampSpeciesV[ind] = true;
-        });
-      }
-    });
-
-    // Create Dirichlet shaders.
-    BCStrs.forEach(function (str, ind) {
-      if (str == "dirichlet") {
-        edgeClampSpeciesH[ind] = true;
-        edgeClampSpeciesV[ind] = true;
-        if (!options.domainViaIndicatorFun) {
-          dirichletShader += parseDirichletRHS(DStrs[ind], listOfSpecies[ind]);
-          dirichletShader += dirichletUpdateShader(ind);
-        } else {
-          let baseStr = RDShaderDirichletIndicatorFun().replace(
-            /indicatorFun/g,
-            parseShaderString(getModifiedDomainIndicatorFun()),
-          );
-          dirichletShader +=
-            selectSpeciesInShaderStr(baseStr, listOfSpecies[ind]) +
-            parseShaderString(DStrs[ind]) +
-            ";\n}\n";
-        }
-      } else if (str == "combo") {
-        [
-          ...MStrs[ind].matchAll(
-            /(Left|Right|Top|Bottom)\s*:\s*Dirichlet\s*=([^;]*);/gi,
-          ),
-        ].forEach(function (m) {
-          const side = m[1][0].toUpperCase();
-          dirichletShader += parseDirichletRHS(m[2], listOfSpecies[ind], side);
-          dirichletShader += dirichletUpdateShader(ind, side);
-          if (["L", "R"].includes(side)) edgeClampSpeciesH[ind] = true;
-          if (["T", "B"].includes(side)) edgeClampSpeciesV[ind] = true;
-        });
-      } else if (options.domainViaIndicatorFun) {
-        // Zero-out anything outside of the domain if we're using an indicator function.
-        let baseStr = RDShaderDirichletIndicatorFun().replace(
-          /indicatorFun/g,
-          parseShaderString(getModifiedDomainIndicatorFun()),
-        );
-        dirichletShader +=
-          selectSpeciesInShaderStr(baseStr, listOfSpecies[ind]) +
-          "0.0" +
-          ";\n}\n";
-      }
-    });
-
-    // Create a Robin shader block for each species separately.
-    BCStrs.forEach(function (str, ind) {
-      if (str == "robin") {
-        edgeClampSpeciesH[ind] = true;
-        edgeClampSpeciesV[ind] = true;
-        robinShader += parseRobinRHS(RStrs[ind], listOfSpecies[ind]);
-        if (!options.domainViaIndicatorFun) {
-          robinShader += robinUpdateShader(ind);
-        } else {
-          robinShader += robinUpdateShaderCustomDomain(ind);
-        }
-      } else if (str == "combo") {
-        [
-          ...MStrs[ind].matchAll(
-            /(Left|Right|Top|Bottom)\s*:\s*Robin\s*=([^;]*);/gi,
-          ),
-        ].forEach(function (m) {
-          const side = m[1][0].toUpperCase();
-          robinShader += parseRobinRHS(m[2], listOfSpecies[ind], side);
-          robinShader += robinUpdateShader(ind, side);
-          if (["L", "R"].includes(side)) edgeClampSpeciesH[ind] = true;
-          if (["T", "B"].includes(side)) edgeClampSpeciesV[ind] = true;
-        });
-      }
-    });
+    // The boundary conditions of species 1-4.
+    const bc = buildBCShadersForIndices([0, 1, 2, 3]);
+    let { neumannShader, ghostShader, dirichletShader, robinShader } = bc;
+    const edgeClampSpeciesH = [0, 1, 2, 3].map((i) => bc.edgeClampSpeciesH[i]);
+    const edgeClampSpeciesV = [0, 1, 2, 3].map((i) => bc.edgeClampSpeciesV[i]);
 
     // Insert any user-defined kinetic parameters, given as a string that needs parsing.
     // Extract variable definitions, separated by semicolons or commas, ignoring whitespace.
@@ -5816,16 +7014,8 @@ async function VisualPDE(url) {
     let kineticStr = kineticUniformsForShader();
 
     // Choose what sort of update we are doing: normal, or cross-diffusion enabled?
-    // RDShaderUpdateNormal/RDShaderUpdateCross build group 0's (species 1-4 only) RHS -
-    // BCStrs/NStrs/DStrs/MStrs/edgeClampSpeciesH/V above are already hardcoded to species
-    // 1-4 for the same reason. Cap at 4 (found during the Stage 11 audit of the 8-species
-    // upgrade): passing the raw, uncapped numSpecies here left their trailing
-    // switch(numSpecies){case 1..4} unmatched for numSpecies 5-8, so `result` (an `out`
-    // parameter of computeRHS) was never assigned. This diffusionShader/middle/bot is only
-    // ever assigned to a material when numGroups===1 (see the isMRT branch below, which uses
-    // middleMRT/botMRT instead for every scheme once numGroups>1) - the cap keeps this
-    // branch's generated text well-formed regardless of numSpecies even though it's unused
-    // in that case.
+    // These shaders cover species 1-4, and are only used if numSpecies<=4; capping keeps
+    // them well-formed regardless.
     const numSpeciesGroup0 = Math.min(Number(options.numSpecies), 4);
     diffusionShader = parseNormalDiffusionStrings() + "\n";
     if (options.crossDiffusion) {
@@ -5860,7 +7050,7 @@ async function VisualPDE(url) {
           let regex = new RegExp(
             "\\b" +
               listOfSpecies[specInd] +
-              "(_(x|xb|xf|xb2|xf2|xx|y|yb|yf|yb2|yf2|yy))?\\b",
+              "(_[xy][xyfb2]*)?\\b",
           );
           if (
             regex.test(strToTest) ||
@@ -5900,12 +7090,7 @@ async function VisualPDE(url) {
       }
     }
 
-    // If v should be algebraic, append this to the normal update shader. Algebraic species no
-    // longer require cross diffusion (relaxed - previously this was gated on
-    // options.crossDiffusion purely to limit the equationTEX display's combinatorics, not for
-    // any numerical reason: RHS.SPECIES already includes whatever diffusion/reaction terms
-    // are actually defined regardless of cross diffusion, and configureOptions() always zeros
-    // an algebraic species' own self-diffusion anyway).
+    // If v should be algebraic, append this to the normal update shader.
     if (algebraicV) {
       algebraicShader += selectSpeciesInShaderStr(
         RDShaderAlgebraicSpecies(),
@@ -5933,13 +7118,30 @@ async function VisualPDE(url) {
     // the update shader as uvwq[XY].[rgba] (group 0) or uvwq2[XY].[rgba] (group 1, species
     // 5-8).
     // If they've done this, warn them and don't update the shader.
-    let match = diffusionShader.match(/\buvwq2?[XY]\.[rgba]\b/);
+    // Likewise for derivatives of expressions that involve the species, as
+    // nonConstantDiffusionEvaluateInSpaceStr evaluates each coefficient at the neighbours
+    // by shifting its GLSL, which can't shift their node tokens.
+    let match =
+      diffusionShader.match(/\buvwq2?[XY]\.[rgba]\b/) ||
+      nodeTokenOffsets(diffusionShader).length;
     if (match) {
       throwError(
         "Including derivatives in the diffusion coefficients is not supported. Try casting your PDE in another form.",
       );
       return;
     }
+
+    // The boundary conditions are what fill in the neighbours that derivatives involving the
+    // species read, so derivatives in the conditions themselves can only shift x and y.
+    [neumannShader, ghostShader, robinShader, dirichletShader] = [
+      neumannShader,
+      ghostShader,
+      robinShader,
+      dirichletShader,
+    ].map((str) => speciesFreeDerivativesOnly(str, "boundary conditions"));
+
+    // The reaction terms, with any derivatives of expressions read from the stencil.
+    const reactions = simReactionStencil(parseReactionStrings());
 
     // The shader code clamping species 1-4 at the edges, in each direction.
     const clampChannelsH = edgeClampSpeciesH
@@ -5977,7 +7179,7 @@ async function VisualPDE(url) {
       robinShader,
       RDShaderAdvectionPostBC(),
       RDShaderDiffusionPostBC(),
-      parseReactionStrings(),
+      reactions.shader,
       diffusionShader,
     ].join(" ");
     let containsRAND = /\bRAND\b/.test(middle) || /\bRANDVAL\b/.test(middle);
@@ -5994,27 +7196,15 @@ async function VisualPDE(url) {
     shaderContainsGlobalIntegral = /\bglobalIntegralValue[1-4]\b/.test(middle);
     // The Dirichlet code is wrapped per timestepping pass (see RDShaderDirichletForStage), so
     // each pass's "bot" is assembled in the loop below.
-    const bot = (type) =>
-      [
-        RDShaderDirichletForStage(type, dirichletShader),
-        algebraicShader,
-        RDShaderBot(),
-      ].join(" ");
+    const botBody = (type) =>
+      [RDShaderDirichletForStage(type, dirichletShader), algebraicShader].join(
+        " ",
+      );
+    const bot = (type) => botBody(type) + " " + RDShaderBot();
 
-    // MRT (>4-species) path, used by every timestepping scheme once numGroups>1 (Stage 13 of
-    // the 8-species upgrade extended this from Forward-Euler-only to all 8 scheme
-    // materials). Built as an entirely separate diffusionShader/middle/bot from the ones
-    // above: RDShaderUpdateNormalMRT/RDShaderUpdateCrossMRT close a computeRHS with a
-    // doubled signature (18 stencil args, result0/result1) that's incompatible with the
-    // legacy single-group signature `middle`/`bot` above are built around - and `middle`/
-    // `bot` above must stay exactly as they are, since every scheme still uses them
-    // unchanged whenever numGroups===1. middleMRT/botMRT below are scheme-agnostic (the
-    // scheme only affects RDShaderTopMRT(type)/RDShaderMainMRT(type), assembled below) -
-    // parseReactionStrings()/parseNormalDiffusionStrings()/parseCrossDiffusionStrings()
-    // already include species 5-8 and cross-group terms unconditionally (generalized
-    // earlier in this stage), so they're reused here as-is - only the final
-    // "close computeRHS"/shader-wrapper functions differ.
-    let middleMRT, botMRT;
+    // The MRT (numSpecies>4) counterparts of middle and bot, whose computeRHS takes both
+    // groups' stencils and returns both groups' results.
+    let middleMRT, botMRT, botBodyMRT;
     if (numGroups(Number(options.numSpecies)) > 1) {
       let diffusionShaderMRT = parseNormalDiffusionStrings() + "\n";
       if (options.crossDiffusion) {
@@ -6028,18 +7218,22 @@ async function VisualPDE(url) {
         );
       }
 
-      // Group 1 (species 5-8) BCs: mirrors the group-0 blocks above exactly, via
-      // buildBCShadersForIndices (factored out so group 0's blocks don't need touching).
-      // All 4 slots are always processed regardless of exact numSpecies (5-8), matching the
-      // group-0 pattern of always processing all 4 slots regardless of numSpecies<=4.
+      // Group 1 (species 5-8) BCs, all 4 slots regardless of numSpecies, as for group 0.
       const bcGroup1 = buildBCShadersForIndices([4, 5, 6, 7]);
+      for (const key of [
+        "neumannShader",
+        "ghostShader",
+        "robinShader",
+        "dirichletShader",
+      ]) {
+        bcGroup1[key] = speciesFreeDerivativesOnly(
+          bcGroup1[key],
+          "boundary conditions",
+        );
+      }
 
-      // Group 1 edge-clamping: always via the shader (clampSpeciesToEdgeShader,
-      // groupified to route to uvwq2), never via mutating mrtSimTextures' wrapping mode -
-      // unlike group 0's optimization of clamping the whole texture when every species
-      // needs it. This is a deliberate, documented simplification (correct, just not
-      // maximally optimized) rather than entangling this stage with Stage 3/8's
-      // render-target lifecycle further.
+      // Group 1 is always clamped to the edges in the shader, never by the textures'
+      // wrapping mode as group 0 can be.
       let clampShaderGroup1 = "";
       let channelsHGroup1 = "";
       [4, 5, 6, 7].forEach((ind) => {
@@ -6064,10 +7258,7 @@ async function VisualPDE(url) {
         ).replaceAll(/\bSPECIES\b/g, channelsVGroup1);
       }
 
-      // Group 1 algebraic species: mirrors the 3 hardcoded algebraicV/W/Q blocks above,
-      // generalized into a loop over algebraicSpeciesFlags (species 1-4 keep using the
-      // existing blocks/booleans, untouched). No longer gated on crossDiffusion - see the
-      // algebraicV block above for why.
+      // Group 1 algebraic species, as for algebraicV/W/Q above.
       let algebraicShaderGroup1 = "";
       for (let s = 4; s < 8; s++) {
         if (algebraicSpeciesFlags[s]) {
@@ -6096,7 +7287,7 @@ async function VisualPDE(url) {
         RDShaderDiffusionPostBC(),
         groupifyShaderStr(RDShaderAdvectionPostBC(), 1),
         groupifyShaderStr(RDShaderDiffusionPostBC(), 1),
-        parseReactionStrings(),
+        reactions.shader,
         diffusionShaderMRT,
       ].join(" ");
       // Reuse the RAND/RANDN detection already done for `middle` above, rather than
@@ -6104,7 +7295,7 @@ async function VisualPDE(url) {
       // come from) is identical whether it ends up embedded in `middle` or `middleMRT`.
       if (containsRAND) middleMRT = randShader() + middleMRT;
       if (containsRANDN) middleMRT = randNShader() + middleMRT;
-      botMRT = (type) =>
+      botBodyMRT = (type) =>
         [
           RDShaderDirichletForStage(
             type,
@@ -6113,18 +7304,13 @@ async function VisualPDE(url) {
           ),
           algebraicShader,
           algebraicShaderGroup1,
-          RDShaderBotMRT(),
         ].join(" ");
+      botMRT = (type) => botBodyMRT(type) + " " + RDShaderBotMRT();
     }
 
-    // Build every timestepping scheme's material (AB2/Mid/RK4's MRT support added when the
-    // 8-species upgrade's Stage 13 sketch was implemented - previously only "FE" had an MRT
-    // branch here, with the rest always built from the non-MRT middle/bot regardless of
-    // numGroups, and Stage 9's dropdown guard prevented them from ever being selected above
-    // 4 species). middleMRT/botMRT (built above) are already scheme-agnostic - only
-    // RDShaderTopMRT(type)/RDShaderMainMRT(type) vary per scheme.
+    // Build every timestepping scheme's material.
     const isMRT = numGroups(Number(options.numSpecies)) > 1;
-    ["FE", "AB2", "Mid1", "Mid2", "RK41", "RK42", "RK43", "RK44"].forEach(
+    SCHEME_STAGES.forEach(
       (type) => {
         if (isMRT) {
           assignFragmentShader(
@@ -6132,9 +7318,17 @@ async function VisualPDE(url) {
             replaceMINXMINY(
               [
                 kineticStr,
-                RDShaderTopMRT(type),
+                addStencilPoints(RDShaderTopMRT(type), reactions.extra, [
+                  "uvwq",
+                  "uvwq2",
+                ]),
                 middleMRT,
-                insertRates(RDShaderMainMRT(type)),
+                insertRates(
+                  addStencilPoints(RDShaderMainMRT(type), reactions.extra, [
+                    "uvwq",
+                    "uvwq2",
+                  ]),
+                ),
                 botMRT(type),
               ].join(" "),
             ),
@@ -6146,9 +7340,9 @@ async function VisualPDE(url) {
             replaceMINXMINY(
               [
                 kineticStr,
-                RDShaderTop(type),
+                addStencilPoints(RDShaderTop(type), reactions.extra),
                 middle,
-                insertRates(RDShaderMain(type)),
+                insertRates(addStencilPoints(RDShaderMain(type), reactions.extra)),
                 bot(type),
               ].join(" "),
             ),
@@ -6162,122 +7356,90 @@ async function VisualPDE(url) {
       (key) => (simMaterials[key].needsUpdate = true),
     );
 
+    // Give WebGPU the same pieces, which it translates to WGSL (see webgpu/sim_wgsl.js).
+    let rebuildDisplay = false;
+    if (gpuBackend) {
+      // The number of species groups may have changed (as on WebGL, where switching between
+      // single and multiple render targets starts the state afresh).
+      gpuBackend.resize(nXDisc, nYDisc, Number(options.numSpecies));
+      const parts = gpuShaderParts();
+      parts.middle = replaceMINXMINY(isMRT ? middleMRT : middle);
+      parts.extraStencil = reactions.extra;
+      parts.bot = {};
+      SCHEME_STAGES.forEach(
+        (type) =>
+          (parts.bot[type] = replaceMINXMINY(
+            isMRT ? botBodyMRT(type) : botBody(type),
+          )),
+      );
+      parts.timescales = insertRates("TIMESCALES");
+      parts.timescalesGroup1 = insertRates("TIMESCALESGROUP1");
+      gpuBackend.setSimulation(parts);
+      // The display's kernels look beyond the edges as the simulation does, so are rebuilt
+      // if that's changed (e.g. a boundary condition changed in the GUI), as WebGL's display
+      // sees the textures' new wrapping.
+      const clamp = JSON.stringify(parts.clamp);
+      if (gpuDisplayClamp != null && clamp != gpuDisplayClamp) rebuildDisplay = true;
+      gpuDisplayClamp = clamp;
+    }
+    // On both backends, the shaders that read the state directly extrapolate it beyond the
+    // edges that aren't periodic (see insertStateStencil), so are rebuilt if those change.
+    const edges = JSON.stringify(
+      listOfSpecies.map((_, ind) =>
+        Object.values(edgeConditionsOfSpecies(ind)).map((c) => c.type == "periodic"),
+      ),
+    );
+    if (stateStencilEdges != null && edges != stateStencilEdges) rebuildDisplay = true;
+    stateStencilEdges = edges;
+    if (rebuildDisplay) {
+      setPostFunFragShader();
+      setDrawAndDisplayShaders();
+      setProbeShader();
+      setGlobalIntegralShader();
+    }
+
     // We will use a shader to enforce Dirichlet BCs before each timestep, but only if some Dirichlet
     // BCs have been specified.
     checkForAnyDirichletBCs();
     if (anyDirichletBCs) {
       if (numGroups(Number(options.numSpecies)) > 1) {
-        // MRT (>4-species) path (Stage 11.5 of the 8-species upgrade): built as an entirely
-        // separate dirichletShader from the one below (rather than sharing partial state) so
-        // that branch stays provably byte-for-byte unchanged. Loops over all 8 species
-        // directly via options["...Str_" + i] (BCStrs/DStrs/MStrs above are species-1-4-only
-        // by design, matching RDShaderUpdateNormal/Cross's group-0 scope) - previously,
-        // Dirichlet BCs had no effect at all once numSpecies>4: enforceDirichlet() only ever
-        // touched the unused (once numGroups>1) simTextures, and this shader's content never
-        // even attempted to include species 5-8's terms.
-        dirichletShader = kineticStr + RDShaderEnforceDirichletTopMRT();
-        if (options.domainViaIndicatorFun) {
-          let str = RDShaderDirichletIndicatorFun().replace(
-            /indicatorFun/,
-            parseShaderString(getModifiedDomainIndicatorFun()),
-          );
-          for (let ind = 0; ind < MAX_SPECIES_SUPPORTED; ind++) {
-            const D = options["dirichletStr_" + (ind + 1)];
-            if (options["boundaryConditions_" + (ind + 1)] == "dirichlet") {
-              dirichletShader +=
-                selectSpeciesInShaderStr(str, listOfSpecies[ind]) +
-                parseShaderString(D) +
-                ";\n}\n";
-            } else {
-              dirichletShader +=
-                selectSpeciesInShaderStr(str, listOfSpecies[ind]) +
-                "0.0" +
-                ";\n}\n";
-            }
-          }
-        } else {
-          for (let ind = 0; ind < MAX_SPECIES_SUPPORTED; ind++) {
-            const bcStr = options["boundaryConditions_" + (ind + 1)];
-            if (bcStr == "dirichlet") {
-              dirichletShader += parseDirichletRHS(
-                options["dirichletStr_" + (ind + 1)],
-                listOfSpecies[ind],
-              );
-              dirichletShader += dirichletEnforceShaderMRT(ind);
-            } else if (bcStr == "combo") {
-              [
-                ...(options["comboStr_" + (ind + 1)] + ";").matchAll(
-                  /(Left|Right|Top|Bottom)\s*:\s*Dirichlet\s*=([^;]*);/gi,
-                ),
-              ].forEach(function (m) {
-                const side = m[1][0].toUpperCase();
-                dirichletShader += parseDirichletRHS(
-                  m[2],
-                  listOfSpecies[ind],
-                  side,
-                );
-                dirichletShader += dirichletEnforceShaderMRT(ind, side);
-              });
-            }
-          }
-        }
-        dirichletShader += RDShaderEnforceDirichletBotMRT();
+        // MRT (numSpecies>4): every species' Dirichlet conditions.
+        dirichletShader =
+          kineticStr +
+          RDShaderEnforceDirichletTopMRT() +
+          dirichletEnforceBody(MAX_SPECIES_SUPPORTED, true) +
+          RDShaderEnforceDirichletBotMRT();
         dirichletShader = replaceMINXMINY(dirichletShader);
         assignFragmentShader(dirichletMaterial, dirichletShader);
         dirichletMaterial.glslVersion = THREE.GLSL3;
       } else {
-        dirichletShader = kineticStr + RDShaderEnforceDirichletTop();
-        if (options.domainViaIndicatorFun) {
-          let str = RDShaderDirichletIndicatorFun()
-            .replace(
-              /indicatorFun/,
-              parseShaderString(getModifiedDomainIndicatorFun()),
-            )
-            .replace(/updated/, "gl_FragColor");
-          DStrs.forEach(function (D, ind) {
-            if (BCStrs[ind] == "dirichlet") {
-              dirichletShader +=
-                selectSpeciesInShaderStr(str, listOfSpecies[ind]) +
-                parseShaderString(D) +
-                ";\n}\n";
-            } else {
-              dirichletShader +=
-                selectSpeciesInShaderStr(str, listOfSpecies[ind]) +
-                "0.0" +
-                ";\n}\n";
-            }
-          });
-        } else {
-          BCStrs.forEach(function (str, ind) {
-            if (str == "dirichlet") {
-              dirichletShader += parseDirichletRHS(
-                DStrs[ind],
-                listOfSpecies[ind],
-              );
-              dirichletShader += dirichletEnforceShader(ind);
-            } else if (str == "combo") {
-              [
-                ...MStrs[ind].matchAll(
-                  /(Left|Right|Top|Bottom)\s*:\s*Dirichlet\s*=([^;]*);/gi,
-                ),
-              ].forEach(function (m) {
-                const side = m[1][0].toUpperCase();
-                dirichletShader += parseDirichletRHS(
-                  m[2],
-                  listOfSpecies[ind],
-                  side,
-                );
-                dirichletShader += dirichletEnforceShader(ind, side);
-              });
-            }
-          });
-        }
-        dirichletShader += "}";
+        dirichletShader =
+          kineticStr +
+          RDShaderEnforceDirichletTop() +
+          dirichletEnforceBody(4, false) +
+          "}";
         dirichletShader = replaceMINXMINY(dirichletShader);
         assignFragmentShader(dirichletMaterial, dirichletShader);
         dirichletMaterial.glslVersion = null;
       }
       dirichletMaterial.needsUpdate = true;
+    }
+    if (gpuBackend) {
+      gpuBackend.setEnforceDirichlet(
+        anyDirichletBCs
+          ? {
+              ...gpuShaderParts(),
+              enforceBody: resolveRemainingStencilTokens(
+                replaceMINXMINY(
+                  dirichletEnforceBody(
+                    4 * numGroups(Number(options.numSpecies)),
+                    true,
+                  ),
+                ),
+              ),
+            }
+          : null,
+      );
     }
 
     // Every diffusion coefficient controller's onFinishChange calls setRDEquations(), so this
@@ -6288,12 +7450,7 @@ async function VisualPDE(url) {
   }
 
   function checkForAnyDirichletBCs() {
-    // Loops over all 8 species slots (not just numSpecies) to match the existing pattern
-    // elsewhere in this file of always checking all slots in a group regardless of how many
-    // are officially "active" - harmless since inactive species are always forced to
-    // "periodic" by configureOptions(). setRDEquations()/enforceDirichlet() are both now
-    // MRT-aware (Stage 11.5 of the 8-species upgrade), so a Dirichlet BC on species 5-8 is
-    // correctly enforced once numSpecies>4.
+    // Inactive species are always periodic (see configureOptions()), so needn't be excluded.
     anyDirichletBCs =
       options.domainViaIndicatorFun ||
       [1, 2, 3, 4, 5, 6, 7, 8].some(
@@ -6475,14 +7632,8 @@ async function VisualPDE(url) {
     kineticParamsStrs = {};
     kineticNameToCont = {};
 
-    // Reset the Expressions' "Show" checkbox states too: unlike options.expressions itself,
-    // most presets don't specify options.expressionsShow at all (it's fine for it to be
-    // absent - see getExpressionNameVals, which treats a short/missing string as "shown"),
-    // so without this reset a preset switch could otherwise leave a previous preset's
-    // checkbox states (for a different number of expressions) sitting in options past the
-    // point where they'd be meaningful. A preset/link that does specify its own
-    // expressionsShow (e.g. one generated from getShareableURL) overrides this via the
-    // Object.assign below, same as any other option.
+    // Reset the Expressions' "Show" checkbox states too, as most presets don't set them
+    // (all are then shown).
     options.expressionsShow = "";
 
     // Coerce the new options into the correct types.
@@ -6699,30 +7850,6 @@ async function VisualPDE(url) {
     }
   }
 
-  // Rewrites group-0's hardcoded stencil/output variable names (uvwq, uvwqL/R/T/B/LL/RR/
-  // TT/BB, uvwqX/Y/XF/.../XX/YY derivatives, updated, RHS, timescales) to their group-1
-  // counterparts (uvwq2, uvwq2L/R/T/B/LL/RR/TT/BB, uvwq2X/..., updated2, RHS2,
-  // timescalesGroup1 - see RDShaderTopMRT/RDShaderMainMRT in simulation_shaders.js, which
-  // declare the group-1 stencil locals; the derivative locals are declared by groupified
-  // copies of RDShaderAdvectionPreBC/RDShaderDiffusionPreBC in middleMRT). A no-op for group
-  // 0. Used by selectSpeciesInShaderStr (for BC/algebraic-species templates) and directly
-  // for clampSpeciesToEdgeShader's output (which doesn't go through selectSpeciesInShaderStr
-  // - it does its own SPECIES substitution).
-  function groupifyShaderStr(shaderStr, group) {
-    if (group === 0) return shaderStr;
-    return shaderStr.replaceAll(
-      /\buvwqLL\b|\buvwqRR\b|\buvwqTT\b|\buvwqBB\b|\buvwqL\b|\buvwqR\b|\buvwqT\b|\buvwqB\b|\buvwq(?:[XY](?:[FB](?:[XY][FB])?)?|XX|YY)\b|\buvwq\b|\bupdated\b|\bRHS\b|\btimescales\b/g,
-      function (m) {
-        if (m === "uvwq") return "uvwq2";
-        if (m === "updated") return "updated2";
-        if (m === "RHS") return "RHS2";
-        if (m === "timescales") return "timescalesGroup1";
-        // uvwqL/R/T/B/LL/RR/TT/BB and derivatives: insert "2" right after "uvwq".
-        return "uvwq2" + m.slice(4);
-      },
-    );
-  }
-
   function selectSpeciesInShaderStr(shaderStr, species) {
     // If there are no species, then return an empty string.
     if (species.length == 0) {
@@ -6757,9 +7884,7 @@ async function VisualPDE(url) {
   }
 
   // dat.gui controllers["..."] key for the (i,j) diffusion coefficient (1-based species
-  // indices). Species 1-4 keep their legacy hand-declared letter-pair keys (Duu..Dqq); any
-  // pair touching species 5-8 (Stage 9 of the upgrade) uses a numeric key, matching
-  // diffusionLabel()'s GLSL-token naming convention in species_config.js.
+  // indices): letter pairs (Duu..Dqq) for species 1-4, numeric otherwise, as diffusionLabel().
   function diffCtrlKey(i, j) {
     if (i <= 4 && j <= 4) {
       return "D" + defaultSpecies[i - 1] + defaultSpecies[j - 1];
@@ -6767,9 +7892,8 @@ async function VisualPDE(url) {
     return "D_" + i + "_" + j;
   }
 
-  // The GLSL stencil-vec4 variable prefix for a species: "uvwq" (group 0, unchanged) or
-  // "uvwq2" (group 1, species 5-8) - see RDShaderTopMRT/RDShaderMainMRT in
-  // simulation_shaders.js, which declare the uvwq2-prefixed locals this references.
+  // The GLSL stencil-vec4 variable prefix for a species: "uvwq" (group 0) or "uvwq2"
+  // (group 1, species 5-8).
   function stencilPrefixForSpecies(speciesStr) {
     return speciesToGroupInd(speciesStr) === 0 ? "uvwq" : "uvwq2";
   }
@@ -6854,11 +7978,12 @@ async function VisualPDE(url) {
     let kineticStr = kineticUniformsForShader();
     // Species whose initial conditions reference the solution - see parseInitCond().
     const badInitConds = [];
+    // The declarations of u, v, ... between the shader's top and bottom templates.
+    let clearBody;
     if (numGroups(Number(options.numSpecies)) > 1) {
-      // MRT (>4-species) path: separate top/bot (dual output, GLSL3) and species-5-8
-      // locals. Kept entirely separate from the numGroups===1 branch below (rather than
-      // sharing partial state) so that branch is provably byte-for-byte unchanged.
+      // MRT (numSpecies>4): writes both groups.
       let shaderStr = kineticStr + clearShaderTopMRT();
+      const clearBodyStart = shaderStr.length;
       let allClearShaders = [
         options.initCond_1,
         options.initCond_2,
@@ -6886,12 +8011,14 @@ async function VisualPDE(url) {
       shaderStr += "float u6 = " + parseInitCond(5, badInitConds) + ";\n";
       shaderStr += "float u7 = " + parseInitCond(6, badInitConds) + ";\n";
       shaderStr += "float u8 = " + parseInitCond(7, badInitConds) + ";\n";
+      clearBody = shaderStr.slice(clearBodyStart);
       shaderStr += clearShaderBotMRT();
       shaderStr = replaceMINXMINY(shaderStr);
       assignFragmentShader(clearMaterial, shaderStr);
       clearMaterial.glslVersion = THREE.GLSL3;
     } else {
       let shaderStr = kineticStr + clearShaderTop();
+      const clearBodyStart = shaderStr.length;
       let allClearShaders = [
         options.initCond_1,
         options.initCond_2,
@@ -6911,12 +8038,19 @@ async function VisualPDE(url) {
       shaderStr += "float v = " + parseInitCond(1, badInitConds) + ";\n";
       shaderStr += "float w = " + parseInitCond(2, badInitConds) + ";\n";
       shaderStr += "float q = " + parseInitCond(3, badInitConds) + ";\n";
+      clearBody = shaderStr.slice(clearBodyStart);
       shaderStr += clearShaderBot();
       shaderStr = replaceMINXMINY(shaderStr);
       assignFragmentShader(clearMaterial, shaderStr);
       clearMaterial.glslVersion = null;
     }
     clearMaterial.needsUpdate = true;
+    if (gpuBackend) {
+      gpuBackend.setClear({
+        ...gpuShaderParts(),
+        body: resolveRemainingStencilTokens(replaceMINXMINY(clearBody)),
+      });
+    }
     if (badInitConds.length > 0) {
       throwError(
         "Initial conditions can't depend on the solution. Please check the initial condition" +
@@ -6972,8 +8106,20 @@ async function VisualPDE(url) {
       replacement = parseShaderString(getModifiedDomainIndicatorFun());
     }
     shaderStr = shaderStr.replace(/indicatorFun/g, replacement);
+    shaderStr = insertStateStencil(shaderStr, {
+      textures: ["textureSource", "textureSourceGroup1"],
+      fetch: "textureBilinear",
+      texel: "1.0/vec2(texSize)",
+      coords: "probeTexCoords",
+      aligned: false,
+    });
     assignFragmentShader(probeMaterial, shaderStr);
     probeMaterial.needsUpdate = true;
+    // Only built while probing, as WebGL only compiles it when it's used (and it can refer to
+    // names that aren't defined while it isn't, such as a default species name).
+    if (options.probing) {
+      gpuDisplay?.setProbe({ ...gpuShaderParts(), body: gpuMainBody(shaderStr) });
+    }
   }
 
   /**
@@ -7030,16 +8176,6 @@ async function VisualPDE(url) {
     return calls;
   }
 
-  // Canonicalizes an Int(...) argument for equality comparison, so that e.g. "u*v" and
-  // "u * v" (or any other incidental whitespace difference) are recognized as the same
-  // expression and share a slot. Used only as a comparison/lookup key (options.globalIntExprs
-  // entries, parseShaderString's slot lookup) - never shown to the user or spliced into
-  // shader/TeX output, so there's no readability cost to stripping whitespace entirely
-  // rather than just collapsing it.
-  function canonicalizeIntExpr(str) {
-    return str.replace(/\s+/g, "");
-  }
-
   /**
    * Replaces every top-level Int(expression) call in str with replacer(canonicalExpr),
    * using parseIntCalls() to correctly match balanced brackets around each argument (so
@@ -7062,24 +8198,11 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Scans every user-editable expression field for Int(expression) usages and keeps
-   * options.globalIntExprs - the stable expression -> globalIntegralValueN slot
-   * assignment consumed by parseShaderString/parseStringToTEX/setGlobalIntegralShader -
-   * in sync. This is the Int(...) analog of refreshExpressionExpansions() (which plays
-   * the same "resolve once per rebuild, report errors via throwError" role for the
-   * separate Expressions macro feature).
-   *
-   * Slot assignment is deliberately stable, not recomputed from scratch: an expression
-   * that's still referenced anywhere keeps its existing slot, a freed slot (its
-   * expression no longer appears anywhere) is left empty rather than compacting the
-   * others down, and a newly-appearing expression takes the lowest free slot. This means
-   * adding or removing an unrelated Int(...) elsewhere never renumbers - and hence never
-   * forces a shader rebuild for - an existing one.
-   *
-   * Only ever called from the various shader-rebuild entry points (setRDEquations,
-   * setClearShader, setProbeShader, setBrushType, setPostFunFragShader,
-   * setDisplayColourAndType, updateShaders) - never from setGlobalIntegralShader()
-   * itself, which is this function's own (conditional) output step.
+   * Scans every user-editable expression field for Int(expression) and keeps
+   * options.globalIntExprs, which assigns each expression a globalIntegralValueN slot, in
+   * sync. Slots are stable: an expression keeps its slot while it's used anywhere, and a new
+   * one takes the lowest free slot, so adding or removing an Int(...) never renumbers (and so
+   * never rebuilds the shaders of) another.
    *
    * @returns {boolean} Whether options.globalIntExprs actually changed - i.e. whether
    *   the integral shader/equation display needed rebuilding.
@@ -7155,8 +8278,20 @@ async function VisualPDE(url) {
       replacement = parseShaderString(getModifiedDomainIndicatorFun());
     }
     shaderStr = shaderStr.replace(/indicatorFun/g, replacement);
+    shaderStr = insertStateStencil(shaderStr, {
+      textures: ["textureSource", "textureSourceGroup1"],
+      fetch: "texture2D",
+      texel: "1.0/vec2(texSize)",
+    });
     assignFragmentShader(globalIntegralMaterial, shaderStr);
     globalIntegralMaterial.needsUpdate = true;
+    // Likewise, only built while some Int(...) is in use.
+    if (options.globalIntExprs.some((expr) => expr)) {
+      gpuDisplay?.setIntegrands({
+        ...gpuShaderParts(),
+        body: gpuMainBody(shaderStr),
+      });
+    }
   }
 
   /**
@@ -7207,52 +8342,26 @@ async function VisualPDE(url) {
     delete options.globalIntegralFun;
   }
 
-  function loadImageSourceOne() {
+  // Loads the image chosen with an image controller into the given uniform (and WebGPU's
+  // image of the given index), then calls onLoaded once WebGPU has it too, as it uploads
+  // asynchronously.
+  function loadImageSource(controller, uniformName, index, onLoaded) {
     let image = new Image();
-    image.src = imControllerOne.__image.src;
+    image.src = controller.__image.src;
     let texture = new THREE.Texture();
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestFilter;
     texture.image = image;
     image.onload = function () {
       texture.needsUpdate = true;
-      uniforms.imageSourceOne.value = texture;
-      if (options.resetOnImageLoad) {
-        resetSim();
-      }
+      uniforms[uniformName].value = texture;
+      Promise.resolve(gpuBackend?.setImage(index, image)).then(onLoaded);
     };
     texture.dispose();
   }
 
-  function loadImageSourceTwo() {
-    let image = new Image();
-    image.src = imControllerTwo.__image.src;
-    let texture = new THREE.Texture();
-    texture.magFilter = THREE.NearestFilter;
-    texture.minFilter = THREE.NearestFilter;
-    texture.image = image;
-    image.onload = function () {
-      texture.needsUpdate = true;
-      uniforms.imageSourceTwo.value = texture;
-      if (options.resetOnImageLoad) {
-        resetSim();
-      }
-    };
-    texture.dispose();
-  }
-
-  function loadImageSourceBlend() {
-    let image = new Image();
-    image.src = imControllerBlend.__image.src;
-    let texture = new THREE.Texture();
-    texture.magFilter = THREE.NearestFilter;
-    texture.minFilter = THREE.NearestFilter;
-    texture.image = image;
-    image.onload = function () {
-      texture.needsUpdate = true;
-      uniforms.imageSourceBlend.value = texture;
-    };
-    texture.dispose();
+  function resetIfResettingOnImageLoad() {
+    if (options.resetOnImageLoad) resetSim();
   }
 
   function createImageControllers() {
@@ -7263,16 +8372,22 @@ async function VisualPDE(url) {
     imControllerOne = root
       .addImage(options, "imagePathOne")
       .name("$I_S(x,y)$")
-      .onChange(loadImageSourceOne);
+      .onChange(() =>
+        loadImageSource(imControllerOne, "imageSourceOne", 0, resetIfResettingOnImageLoad),
+      );
     imControllerTwo = root
       .addImage(options, "imagePathTwo")
       .name("$I_T(x,y)$")
-      .onChange(loadImageSourceTwo);
+      .onChange(() =>
+        loadImageSource(imControllerTwo, "imageSourceTwo", 1, resetIfResettingOnImageLoad),
+      );
     root = devFolder;
     imControllerBlend = root
       .addImage(options, "blendImagePath")
       .name("To blend")
-      .onChange(loadImageSourceBlend);
+      .onChange(() =>
+        loadImageSource(imControllerBlend, "imageSourceBlend", 2, renderIfNotRunning),
+      );
     runMathJax();
   }
 
@@ -7328,37 +8443,6 @@ async function VisualPDE(url) {
     controllers[defaultSpecies[i - 1] + "BCs"].hide();
   }
 
-  function diffObjects(o1, o2) {
-    const diff = Object.fromEntries(
-      Object.entries(o1).filter(
-        ([k, v]) => JSON.stringify(o2[k]) !== JSON.stringify(v),
-      ),
-    );
-    return JSON.parse(JSON.stringify(diff));
-  }
-
-  function getMinMaxVal() {
-    fillBuffer();
-    let minVal = Infinity;
-    let maxVal = -Infinity;
-    let v;
-    for (let i = 0; i < buffer.length; i += 4) {
-      v = buffer[i];
-      minVal = minVal < v ? minVal : v;
-      maxVal = maxVal > v ? maxVal : v;
-    }
-    return [minVal, maxVal];
-  }
-
-  function getMeanVal() {
-    fillBuffer();
-    let total = 0;
-    for (let i = 0; i < buffer.length; i += 4) {
-      total += buffer[i];
-    }
-    return total / (nXDisc * nYDisc);
-  }
-
   function setPostFunFragShader() {
     // Must run before anything below that could reference an Int(...) expression - see
     // reconcileGlobalIntegrals().
@@ -7396,9 +8480,15 @@ async function VisualPDE(url) {
       parseShaderString(options.overlay ? options.overlayExpr : "1.0"),
     );
     shaderStr = replaceMINXMINY(shaderStr);
+    shaderStr = insertStateStencil(shaderStr, {
+      textures: ["textureSource", "textureSourceGroup1"],
+      fetch: "texture2D",
+      texel: "1.0/vec2(texSize)",
+    });
     setOverlayUniforms();
     assignFragmentShader(postMaterial, shaderStr + postGenericShaderBot());
     postMaterial.needsUpdate = true;
+    gpuDisplay?.setPost({ ...gpuShaderParts(), body: gpuMainBody(shaderStr) });
   }
 
   function setAlgebraicVarsFromOptions() {
@@ -7498,16 +8588,17 @@ async function VisualPDE(url) {
 
   function configureGUI() {
     // Set up the GUI based on the the current options: numSpecies, crossDiffusion, and numAlgebraicSpecies.
-    let tooltip =
+    // The "function of ..." tooltip, leaving out the species with index omit, if given.
+    const tooltipOmitting = (omit) =>
       "function of " +
-      listOfSpecies.slice(0, options.numSpecies).join(", ") +
-      ", x, y, t";
-    let Vtooltip = tooltip.replace(" " + listOfSpecies[1] + ",", "");
-    let Qtooltip = tooltip.replace(" " + listOfSpecies[2] + ",", "");
-    let Wtooltip = tooltip.replace(" " + listOfSpecies[3] + ",", "");
+      listOfSpecies
+        .slice(0, options.numSpecies)
+        .filter((_, s) => s !== omit)
+        .concat(options.dimension == 1 ? ["x", "t"] : ["x", "y", "t"])
+        .join(", ");
+    const tooltip = tooltipOmitting();
 
     if (options.dimension == 1) {
-      tooltip = tooltip.replace(" y,", "");
       controllers["minY"].hide();
     } else {
       controllers["minY"].show();
@@ -7558,8 +8649,7 @@ async function VisualPDE(url) {
     // space to be usable.
     diffusionMatrixButton.classList.toggle("hidden", onSmallScreen());
 
-    // Show all timescale panels to begin with. Guarded with ?. because controllers for
-    // TU5-TU8 don't exist until the GUI is extended to 8 species (Stage 9 of the upgrade).
+    // Show all timescale panels to begin with.
     timescaleTags.forEach((tag) => controllers[tag]?.show());
 
     // Hide every species' panels (species 1/u is always shown), then show them back in for
@@ -7567,7 +8657,7 @@ async function VisualPDE(url) {
     for (let i = 2; i <= MAX_SPECIES_SUPPORTED; i++) hideSpeciesGUIPanels(i);
     for (let i = 2; i <= parseInt(options.numSpecies); i++)
       showSpeciesGUIPanels(i);
-    // Hide timescale panels if we don't need them. Guarded with ?. (see note above).
+    // Hide timescale panels if we don't need them.
     if (!options.timescales) {
       timescaleTags.forEach((tag) => controllers[tag]?.hide());
     }
@@ -7577,6 +8667,7 @@ async function VisualPDE(url) {
     // shared .hidden utility class on the folder's domElement directly, matching the existing
     // pattern for hiding other folders (e.g. editViewFolder above).
     timescalesFolder.domElement.classList.toggle("hidden", !options.timescales);
+    syncFolderTapHighlights();
 
     // Configure the controller names. We'll set the generic names then alter any algebraic
     // ones. Diffusion TeX keys: species 1-4 pairs use the legacy "D"+letter+letter form
@@ -7623,22 +8714,13 @@ async function VisualPDE(url) {
     }
 
     // Configure the names/visibility of algebraic species' controllers: retitle their
-    // diffusion row (against every other species) and reaction term with a tooltip that
-    // omits their own name from the "function of ..." list, and hide their self-diffusion
-    // controller entirely (an algebraic species has no diffusion term).
-    //
-    // NOTE (pre-existing behaviour, preserved as-is by this loop, not fixed here): the
-    // per-species tooltip lookup below reuses Vtooltip/Wtooltip/Qtooltip exactly as they were
-    // before this was a loop - but Wtooltip actually omits species 4 (q) rather than species 3
-    // (w), and Qtooltip omits species 3 (w) rather than species 4 (q) (see their definitions
-    // above) - so an algebraic w or q's tooltip currently omits the wrong species' name.
-    // Species 5-8 never got a name-omitting tooltip at all; they always use the plain
-    // `tooltip`. Flagging both as a separate, likely-wanted follow-up fix.
-    const algebraicTooltips = [tooltip, Vtooltip, Wtooltip, Qtooltip];
+    // diffusion row and reaction term with a tooltip that omits their own name from the
+    // "function of ..." list, and hide their self-diffusion controller (an algebraic species
+    // has no diffusion term).
     for (let s = 1; s < MAX_SPECIES_SUPPORTED; s++) {
       if (!isSpeciesAlgebraic(s)) continue;
       const i = s + 1; // 1-based species number.
-      const algTooltip = algebraicTooltips[s] ?? tooltip;
+      const algTooltip = tooltipOmitting(s);
       for (let j = 1; j <= MAX_SPECIES_SUPPORTED; j++) {
         if (j === i) continue;
         const texKey =
@@ -7693,7 +8775,7 @@ async function VisualPDE(url) {
       controllers["timesteppingScheme"].hide();
     } else {
       setGUIControllerName(controllers["numTimestepsPerFrame"], "Steps/frame");
-      controller.slider.max = 400;
+      controller.slider.max = 1000;
       controller.slider.style.setProperty("--max", controller.slider.max);
       controllers["dt"].show();
       controllers["timesteppingScheme"].show();
@@ -7795,9 +8877,11 @@ async function VisualPDE(url) {
     if (options.plotType == "line") {
       controllers["overlayEpsilon"].hide();
       controllers["overlayLineWidthMul"].show();
+      controllers["overlayLineStyle"].show();
     } else {
       controllers["overlayEpsilon"].show();
       controllers["overlayLineWidthMul"].hide();
+      controllers["overlayLineStyle"].hide();
     }
     if (options.setSeed) {
       controllers["randSeed"].show();
@@ -7842,13 +8926,7 @@ async function VisualPDE(url) {
     // Set options that only depend on the number of species: any species with (1-based)
     // index > numSpecies is "inactive" - its diffusion (every direction, self and cross) is
     // zeroed, it's forced to periodic BCs with a zero IC/reaction, and any active species'
-    // reaction term referencing it is cleared. This loop is a direct generalisation of the
-    // pre-upgrade hand-written switch(numSpecies){case 1: ... case 4: break;} (see git
-    // history) - verified during the 8-species upgrade (Stage 9) to reproduce it exactly for
-    // numSpecies 1-4 (the whatToDraw/whatToPlot resets become unconditional-vs-conditional
-    // but land on the same final value; the diffusion/BC/IC/reaction zeroing matches the old
-    // per-case lists entry-for-entry). See
-    // /Users/ben/.claude/plans/8-species-upgrade-progress.md for the derivation.
+    // reaction term referencing it is cleared.
     const numSpeciesInt = parseInt(options.numSpecies);
     if (numSpeciesInt == 1) {
       // Cross-diffusion is meaningless with only one species.
@@ -7892,12 +8970,7 @@ async function VisualPDE(url) {
       }
     }
 
-    // Algebraic species have no self-diffusion (they're not PDEs) - true regardless of
-    // whether cross diffusion is on (algebraic species no longer require it - relaxed; see
-    // the algebraicV block in setRDEquations() for why). Generalised using algebraicV/W/Q
-    // directly (species 1-4) plus algebraicSpeciesFlags[4..7] (species 5-8, Stage 6) instead
-    // of re-deriving it from equationType, since equationType has no representation for
-    // numSpecies>4.
+    // Algebraic species have no self-diffusion (they're not PDEs).
     if (algebraicV) options.diffusionStr_2_2 = "0";
     if (algebraicW) options.diffusionStr_3_3 = "0";
     if (algebraicQ) options.diffusionStr_4_4 = "0";
@@ -7936,11 +9009,7 @@ async function VisualPDE(url) {
     setEquationDisplayType();
   }
 
-  // Whether species index `ind` (0-based) is currently algebraic. Species 1-4 use the
-  // algebraicV/W/Q booleans; species 5-8 use algebraicSpeciesFlags (Stage 6 of the
-  // 8-species upgrade). Shared by setEquationDisplayType()'s algebraicFlagsArr construction
-  // and the diffusion matrix popup (configureDiffusionMatrixGUI), both of which need to know
-  // which species have no self-diffusion term.
+  // Whether species index `ind` (0-based) is currently algebraic.
   function isSpeciesAlgebraic(ind) {
     if (ind === 1) return algebraicV;
     if (ind === 2) return algebraicW;
@@ -7967,17 +9036,8 @@ async function VisualPDE(url) {
   function buildEquationDisplayTeX(selected) {
     const numSpeciesInt = parseInt(options.numSpecies);
     let str;
-    // The 13-entry hand-written equationTEX array only enumerates every
-    // numSpecies/crossDiffusion/algebraic combination up to 4 species that was reachable
-    // when algebraic species required cross-diffusion to be on (problemTypeFromOptions()
-    // never assigns an "algebraic" equationType when crossDiffusion is off). Now that
-    // algebraic species no longer require cross-diffusion (relaxed - see the algebraicV
-    // block in setRDEquations() for why), that combination has no hand-written entry either -
-    // build it generatively instead, exactly as already done for numSpecies>4 (8-species
-    // upgrade, Stage 10). Uses the same default-notation-placeholder convention as
-    // equationTEXFun()'s output, so everything below (custom-equation splicing, custom-name
-    // substitution, TeX post-processing) applies uniformly regardless of which path produced
-    // `str`.
+    // equationTEXFun() only covers numSpecies<=4 with algebraic species only alongside
+    // cross-diffusion, so build the TeX for any other case.
     const needsGenerativeTEX =
       numGroups(numSpeciesInt) > 1 ||
       (!options.crossDiffusion && options.numAlgebraicSpecies > 0);
@@ -8042,19 +9102,10 @@ async function VisualPDE(url) {
     regexes["TW"] = /\b(tau_{w})/g;
     regexes["TQ"] = /\b(tau_{q})/g;
 
-    // Species 5-8 diffusion/reaction/timescale regexes (8-species upgrade, Stage 10) -
-    // generalized since these species have no natural single letter for the hand-written
-    // entries above to be extended by hand. Keys match Stage 9's controller-naming
-    // convention exactly (diffCtrlKey's texKey, reactionTokenOfSpecies(), timescaleTags), so
-    // this list is also what buildEquationTEX()'s output (used when numSpecies>4, above) is
-    // built to be spliceable by. diffKeys5to8 is reused below by the diffusion-replacement
-    // loop.
-    //
-    // Self-diffusion (i===j) additionally gets a single-subscript key/regex (e.g. "U5",
-    // matching "D_{u5}"), mirroring the hand-written "U"/"UU" pair above: buildEquationTEX()
-    // emits the single form when cross-diffusion is off and the doubled form ("D_{u5 u5}")
-    // when it's on, so both regexes must exist for the substitution loop below to match
-    // whichever form actually appears in the generated string.
+    // Species 5-8 diffusion/reaction/timescale regexes, keyed as their controllers are
+    // (diffCtrlKey, reactionTokenOfSpecies(), timescaleTags). As for "U"/"UU" above,
+    // self-diffusion has both a single-subscript ("D_{u5}", without cross-diffusion) and a
+    // doubled ("D_{u5 u5}") form.
     const diffKeys5to8 = [];
     for (let i = 1; i <= MAX_SPECIES_SUPPORTED; i++) {
       for (let j = 1; j <= MAX_SPECIES_SUPPORTED; j++) {
@@ -8138,8 +9189,7 @@ async function VisualPDE(url) {
       associatedStrs["TW"] = options.timescale_3;
       associatedStrs["TQ"] = options.timescale_4;
 
-      // Species 5-8 (Stage 10 of the 8-species upgrade) - mirrors the hand-written entries
-      // above; keys match diffKeys5to8/reactionKeys5to8 (built alongside regexes, above).
+      // Species 5-8; keys match diffKeys5to8/reactionKeys5to8 above.
       for (let i = 1; i <= MAX_SPECIES_SUPPORTED; i++) {
         for (let j = 1; j <= MAX_SPECIES_SUPPORTED; j++) {
           if (i <= 4 && j <= 4) continue;
@@ -8204,7 +9254,7 @@ async function VisualPDE(url) {
           s,
           listOfSpecies,
           defaultSpecies,
-          "_(?:[xy][xybf]?)",
+          SPECIES_SUFFIX_PATTERN,
         );
       }
 
@@ -8279,10 +9329,7 @@ async function VisualPDE(url) {
         },
       );
 
-      // Replace the timescale strings. Skip tags with no associatedStrs/regexes entry
-      // (shouldn't happen now that Stage 10 populates TU5-TU8 too, but kept as a defensive
-      // guard) rather than passing `undefined` as input, which replaceUserDefTimescale
-      // can't handle.
+      // Replace the timescale strings.
       timescaleTags.forEach(function (tag) {
         if (associatedStrs[tag] === undefined) return;
         str = replaceUserDefTimescale(str, regexes[tag], associatedStrs[tag]);
@@ -8460,7 +9507,7 @@ async function VisualPDE(url) {
       str,
       defaultSpecies.concat(defaultReactions),
       listOfSpecies.concat(listOfReactions),
-      "_(?:[xy][xybf]?)",
+      SPECIES_SUFFIX_PATTERN,
     );
 
     // Remove parameter placeholders with parameter names.
@@ -8509,20 +9556,24 @@ async function VisualPDE(url) {
   function parseStringToTEX(str) {
     // Parse a string into valid TEX by replacing * and ^.
 
-    // Resolve each Int(...) call to an inert placeholder token immediately, before any of
-    // the transforms below get a chance to mangle the raw "Int(...)" syntax itself (in
-    // particular the \left/\right bracket-escaping pass a little further down, which would
-    // otherwise turn "Int(" into "Int\left(", making it unrecognizable). Each placeholder is
-    // swapped for its actual rendered TeX further down (see intCallPlaceholders below),
-    // after the passes that would mangle raw "Int(...)" syntax but before the ones that
-    // would mangle the placeholder token itself (e.g. the underscore/subscript passes at the
-    // end, which would otherwise treat a trailing digit as a subscript).
+    // Replace each Int(...) by a placeholder before the transforms below alter its brackets,
+    // and swap in its TeX further down (see intCallPlaceholders).
     const intCallPlaceholders = [];
     str = replaceIntCalls(str, (expr) => {
       const placeholder = "IntCallPlaceholder" + intCallPlaceholders.length;
       intCallPlaceholders.push([placeholder, expr]);
       return placeholder;
     });
+    // Likewise for derivatives of expressions, (E)_x etc., which become partial derivative
+    // operators applied to E, swapped in alongside the Int(...) placeholders.
+    const derivativePlaceholders = [];
+    const groups = findDerivativeGroups(str);
+    for (let k = groups.length - 1; k >= 0; k--) {
+      const { start, end, operand, suffix } = groups[k];
+      const placeholder = "DerivativePlaceholder" + derivativePlaceholders.length;
+      derivativePlaceholders.push([placeholder, operand, suffix]);
+      str = str.slice(0, start) + placeholder + str.slice(end);
+    }
 
     // If the string is surrounded by [] but doesn't contain +, -, or /, remove the brackets.
     str = str.replaceAll(/\[([^\+\/\[\]-]*)\]/g, "$1");
@@ -8584,20 +9635,8 @@ async function VisualPDE(url) {
     // Replace Gauss with \mathcal{N}.
     str = str.replaceAll(/\bGauss\b/g, "\\mathcal{N}");
 
-    // Swap each Int(...) placeholder (see the top of this function) for its actual
-    // \int_{\Omega} expression \d x \d y rendering. This must happen here - after the
-    // bracket/left-right/function-name passes above (which would otherwise mangle the raw
-    // "Int(...)" syntax before we could find it, hence resolving it into an inert
-    // placeholder up front instead) but before the underscore/subscript passes below (which
-    // would otherwise mangle the placeholder token itself). Each captured expression is
-    // itself a raw expression string (e.g. "u*v"), so it needs its own trip through
-    // parseStringToTEX (recursing here is safe - each call is a fresh, independent
-    // conversion, and intCallPlaceholders only ever holds entries for Int(...) calls that
-    // actually existed in the original string, so there's no risk of unconditionally
-    // recursing on every parseStringToTEX() call regardless of whether "Int(" was ever
-    // actually present) to get the same TeX formatting (removing "*", species substitution,
-    // etc.) as the rest of the equation. No outer parens around the integrand - matches how
-    // the rest of the equation display renders bare terms.
+    // Swap each Int(...) placeholder for its integral, before the subscript passes below
+    // would alter the placeholder. The integrand is converted to TeX as any expression is.
     intCallPlaceholders.forEach(([placeholder, expr]) => {
       const replacement =
         (options.dimension == 1 ? "\\int_{\\Omega} " : "\\iint_{\\Omega} ") +
@@ -8606,6 +9645,17 @@ async function VisualPDE(url) {
       // split/join rather than replaceAll, so a "$"-containing expression (e.g. a species
       // name never actually looks like this, but a user-defined parameter safely could)
       // can't be misread as a replaceAll() special replacement pattern.
+      str = str.split(placeholder).join(replacement);
+    });
+    derivativePlaceholders.forEach(([placeholder, operand, suffix]) => {
+      // A bracketed operand loses its brackets, as \left(...\right) replaces them.
+      const inner = /^\(.*\)$/s.test(operand) ? operand.slice(1, -1) : operand;
+      const replacement =
+        "\\textstyle " +
+        partialDerivativeTEX(suffix) +
+        "\\left(" +
+        parseStringToTEX(inner) +
+        "\\right)";
       str = str.split(placeholder).join(replacement);
     });
 
@@ -8623,259 +9673,6 @@ async function VisualPDE(url) {
     str = str.replaceAll(/([<>])/g, " $1 ");
 
     return str;
-  }
-
-  function replaceFunctionInTeX(str, func, withBrackets) {
-    // Replace a function, like sqrt(expression), with \sqrt{expression} in str.
-    // withBrackets specifies whether or not we should include brackets in between {}.
-    // Matches are processed from right to left, each against the current string, so that the
-    // edits for one call never shift the indices of the calls still to be processed - in
-    // particular, nested calls of the same function (e.g. min(a,min(b,c))), where an outer
-    // call's closing bracket lies after an inner call.
-    const matches = Array.from(
-      str.matchAll(new RegExp("\\b" + func + "\\b", "g")),
-    );
-    for (let k = matches.length - 1; k >= 0; k--) {
-      const funcInd = matches[k].index;
-      const startInd = funcInd + func.length;
-      // Try to find paired brackets.
-      let ind = startInd,
-        depth = 0,
-        foundBracket = false;
-      while (ind < str.length && !(foundBracket && depth == 0)) {
-        if (["(", "["].includes(str[ind])) depth += 1;
-        if ([")", "]"].includes(str[ind])) depth -= 1;
-        foundBracket ||= depth != 0;
-        ind += 1;
-      }
-      // If we found correctly paired brackets, replace them. Otherwise, do nothing.
-      if (foundBracket && depth == 0) {
-        const endInd = ind - 1;
-        const inner = withBrackets
-          ? str.slice(startInd, endInd + 1)
-          : str.slice(startInd + 1, endInd);
-        str =
-          str.slice(0, funcInd) +
-          "\\" +
-          func +
-          "{" +
-          inner +
-          "}" +
-          str.slice(endInd + 1);
-      }
-    }
-    return str;
-  }
-
-  function enableImageLookupInShader(str) {
-    // Enable function evaluation in shaders.
-    var newStr = str;
-    const matches = str.matchAll(/\bI_([TS])([RGBA])?\b/g);
-    let funcInd,
-      startInd,
-      endInd,
-      subStr,
-      argStr,
-      args,
-      depth,
-      foundBracket,
-      ind,
-      toAddPart,
-      toAdd,
-      imNum,
-      component,
-      offset = 0;
-    const imageLookup = { S: "One", T: "Two" };
-    const componentLookup = { R: "r", G: "g", B: "b", A: "a" };
-    for (const match of matches) {
-      funcInd = match.index;
-      imNum = imageLookup[match[1]];
-      startInd = funcInd + match[0].length;
-      subStr = str.slice(startInd);
-      ind = 0;
-      depth = 0;
-      foundBracket = false;
-      // Try to find paired brackets.
-      while (
-        (ind <= subStr.length) &
-        (!foundBracket | !(foundBracket && depth == 0))
-      ) {
-        depth += ["("].includes(subStr[ind]);
-        depth -= [")"].includes(subStr[ind]);
-        foundBracket |= depth;
-        ind += 1;
-      }
-      // If we found correctly paired brackets, replace with the function. Otherwise, do nothing.
-      if (foundBracket && depth == 0) {
-        endInd = ind - 1 + startInd;
-        argStr = newStr.slice(startInd + offset + 1, endInd + offset);
-        // Detect at most two arguments separated by a comma.
-        args = argStr.split(",");
-        // If the second argument is empty, put a zero in its place.
-        if (args.length == 1 || args[1].trim().length == 0) args[1] = "0";
-        args[0] = "(" + args[0] + "-MINX)/L_x";
-        args[1] = "(" + args[1] + "-MINY)/L_y";
-        toAddPart =
-          "texture(imageSource" + imNum + ",vec2(" + args.join(",") + ")).";
-        if (match[2] != undefined) {
-          component = componentLookup[match[2]];
-          toAdd = toAddPart + component;
-        } else {
-          component = ["r", "g", "b"];
-          toAdd =
-            "(" + component.map((c) => toAddPart + c).join("+") + ")/3.0 ";
-        }
-
-        newStr = replaceStrAtIndex(
-          newStr,
-          toAdd,
-          funcInd + offset,
-          endInd + 1 + offset,
-        );
-        offset += toAdd.length - endInd + funcInd - 1;
-      }
-    }
-    return newStr;
-  }
-
-  function alternateBrackets(str) {
-    // Given a string with balanced bracketing, loop nested brackets through (, [.
-    const openBrackets = ["(", "["];
-    const closeBrackets = [")", "]"];
-    let bracketInd = 0;
-    let bracketDepth = 0;
-    let lastIndex = 0;
-    let chunk = "";
-    let strOut = "";
-    for (var ind = 0; ind < str.length; ind++) {
-      if (openBrackets.includes(str[ind])) {
-        bracketInd += 1;
-        bracketDepth += 1;
-      } else if (closeBrackets.includes(str[ind])) {
-        bracketInd -= 1;
-      }
-      if (bracketInd == 0 && bracketDepth > 0) {
-        chunk = str.slice(lastIndex, ind + 1);
-        strOut = strOut + alternateBracketsGivenDepth(chunk, bracketDepth);
-        bracketDepth = 0;
-        lastIndex = ind + 1;
-      }
-    }
-    strOut = strOut + str.slice(lastIndex);
-    return strOut;
-  }
-
-  function alternateBracketsGivenDepth(str, depth) {
-    // Given a string with balanced bracketing, loop nested brackets through (, [.
-    // Requires a depth so that it can select brackets from the outside in, i.e. 321123
-    const openBrackets = ["(", "["];
-    const closeBrackets = [")", "]"];
-    let bracketInd = modulo(-depth + 1, openBrackets.length);
-    for (var ind = 0; ind < str.length; ind++) {
-      if (openBrackets.includes(str[ind])) {
-        str = replaceStrAtIndex(str, openBrackets[bracketInd], ind);
-        bracketInd += 1;
-        // Ensure that bracketInd is a valid index that loops through listToSub.
-        bracketInd = modulo(bracketInd, openBrackets.length);
-      } else if (closeBrackets.includes(str[ind])) {
-        bracketInd -= 1;
-        // Ensure that bracketInd is a valid index that loops through listToSub.
-        bracketInd = modulo(bracketInd, openBrackets.length);
-        str = replaceStrAtIndex(str, closeBrackets[bracketInd], ind);
-      }
-    }
-    return str;
-  }
-
-  function modulo(num, quot) {
-    return ((num % quot) + quot) % quot;
-  }
-
-  function replaceStrAtIndex(str, toSub, ind, resumeInd) {
-    if (resumeInd == undefined) resumeInd = ind + 1;
-    return str.slice(0, ind) + toSub + str.slice(resumeInd, str.length);
-  }
-
-  function insertStrAtIndex(str, toAdd, ind) {
-    return str.slice(0, ind) + toAdd + str.slice(ind, str.length);
-  }
-
-  function removeWhitespace(str) {
-    str = str.replace(/\s+/g, "  ").trim();
-    return str;
-  }
-
-  /**
-   * Parses a whitespace-agnostic "name = definition" string (shared by Parameters and
-   * Expressions). Returns {name, rhs} or null if unparseable.
-   *
-   * @param {string} str - The definition string to parse.
-   * @returns {{name: string, rhs: string}|null}
-   */
-  function parseNamedDefinition(str) {
-    const match = str.match(/^\s*([a-zA-Z]\w*)\s*=\s*(.*)$/s);
-    if (!match) return null;
-    return { name: match[1], rhs: match[2].trim() };
-  }
-
-  /**
-   * Builds a dependency graph {name: [otherNamesReferenced]} from a name->definition-string
-   * dict, via word-boundary scan. Shared by Parameters' numeric evaluation and Expressions'
-   * substitution ordering.
-   */
-  function buildDependencyGraph(strDict, names) {
-    const dependencies = {};
-    names.forEach((name) => {
-      dependencies[name] = names.filter(
-        (other) =>
-          other != name &&
-          new RegExp("\\b" + other + "\\b").test(strDict[name] ?? ""),
-      );
-    });
-    return dependencies;
-  }
-
-  /**
-   * Shared by evaluateDependentNumerics (Parameters) and expandDependentExpressions
-   * (Expressions): builds a dependency graph over strDict/names, checks for cyclic
-   * dependencies (reusing the generic checkForCyclicDependencies()), degrades any name
-   * involved in a cycle to `degradeValue`, then resolves every name in dependency order
-   * (each name's dependencies are always resolved before it, since
-   * checkForCyclicDependencies's DFS only marks a name "done" once all its dependencies are)
-   * via the caller-supplied `resolve` callback.
-   *
-   * @param {Object} strDict - name -> raw definition string.
-   * @param {string[]} names - The full list of names to resolve.
-   * @param {string} degradeValue - What a cyclic name's definition is replaced with.
-   * @param {function(string, string, string[], Object): void} resolve - Called once per name,
-   *   in dependency order, as (name, degradedDefStr, dependencyNames, resultDict); should set
-   *   resultDict[name].
-   * @returns {[Object, Array]} [resultDict, badNames] - badNames is a list of cyclic paths.
-   */
-  function resolveDependentDefinitions(strDict, names, degradeValue, resolve) {
-    const dependencies = buildDependencyGraph(strDict, names);
-    let doneDict = {};
-    let badNames = [];
-    for (const name of names) {
-      if (!(name in doneDict)) {
-        [doneDict, , badNames] = checkForCyclicDependencies(
-          name,
-          doneDict,
-          [name],
-          dependencies,
-          badNames,
-        );
-      }
-    }
-    const degradedStrDict = { ...strDict };
-    badNames.forEach((path) =>
-      path.forEach((name) => (degradedStrDict[name] = degradeValue)),
-    );
-    const resultDict = {};
-    Object.keys(doneDict).forEach((name) => {
-      resolve(name, degradedStrDict[name], dependencies[name], resultDict);
-    });
-    return [resultDict, badNames];
   }
 
   /**
@@ -8906,31 +9703,6 @@ async function VisualPDE(url) {
           );
           valDict[name] = 0;
         }
-      },
-    );
-  }
-
-  /**
-   * Fully expands a set of (possibly interdependent, but not cyclically so) text-macro
-   * definitions - used for expressions. Each name's definition has every expression name it
-   * references replaced by that name's own (already fully expanded) definition, parenthesized
-   * for precedence safety.
-   *
-   * @returns {[Object, Array]} [expandedDict, badNames].
-   */
-  function expandDependentExpressions(strDict, names) {
-    return resolveDependentDefinitions(
-      strDict,
-      names,
-      "0.0",
-      (name, str, deps, expandedDict) => {
-        deps.forEach((dep) => {
-          str = str.replaceAll(
-            new RegExp("\\b" + dep + "\\b", "g"),
-            "(" + (expandedDict[dep] ?? "0.0") + ")",
-          );
-        });
-        expandedDict[name] = str;
       },
     );
   }
@@ -9074,16 +9846,6 @@ async function VisualPDE(url) {
       true,
       hooks,
     );
-  }
-
-  /**
-   * Serializes a "definitions list"'s strs dict back into a single semicolon-joined string,
-   * for storage in the corresponding options field.
-   */
-  function serializeDefinitions(strs) {
-    return Object.values(strs)
-      .map((str) => str.replaceAll(/"\s+"/g, " "))
-      .join(";");
   }
 
   function getParamsContext() {
@@ -9319,13 +10081,9 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Creates the "Show" toggle button for a real (non-blank) Expression row, appended inside
-   * the controller's own domElement so - like Parameters' slider (see syncParamSlider) - it's
-   * a DOM descendant of the row and gets removed automatically when the row does (see
-   * createDefinitionController's onFinishChange). Styled like the toggle buttons elsewhere in
-   * the UI (see addToggle/.toggle_button), on by default. A no-op for the trailing always-
-   * empty "add new expression" row, and idempotent, since extraControllerSetup is invoked
-   * again on every edit of an already-set-up row, not just on creation.
+   * Adds a "Show" toggle button, on by default, to an Expression row, inside the row's
+   * element so that it's removed with the row. Does nothing for the blank row, or if the row
+   * already has one.
    */
   function setupExpressionShowToggle(controller) {
     if (controller === nextExpressionController || controller.showToggle)
@@ -9360,12 +10118,8 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Rebuilds options.expressionsShow (one "1"/"0" char per currently-defined expression, in
-   * display order) from the live toggle-button DOM state, which is the single source of truth
-   * for "should this expression be typeset". Called on every Expressions add/remove/edit (see
-   * getExpressionHooks' afterChange) and after restoring persisted state (see
-   * applyExpressionsShowString), so the option string is always exactly as long as the
-   * current number of expressions - never longer, per the Expressions design.
+   * Sets options.expressionsShow (a "1" or "0" per expression, in order) from the toggle
+   * buttons.
    */
   function setExpressionsShowStringFromControllers() {
     options.expressionsShow = getExpressionShowToggleControllers()
@@ -9419,12 +10173,8 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Returns [name, rhs, shown] triples, one per defined expression, in order. `shown` is this
-   * expression's "Show" checkbox state (see setExpressionsShowStringFromControllers), read
-   * positionally from options.expressionsShow by index into the same non-empty, semicolon-
-   * separated segments this parses - defaulting to true (shown) if that string is short (or
-   * absent), so a segment gets a sensible default even before options.expressionsShow has
-   * caught up with a just-added expression.
+   * Returns [name, rhs, shown] triples, one per defined expression, in order. `shown` comes
+   * from options.expressionsShow, and is true for any expression it doesn't cover.
    */
   function getExpressionNameVals() {
     const regex = /^\s*([a-zA-Z]\w*)\b\s*=\s*(.*)/;
@@ -9449,12 +10199,9 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Rebuilds expandedExpressionDefs (name -> fully dependency-resolved definition string),
-   * checking for duplicate/cyclic expression names first. Called once at the start of every
-   * updateShaders() - not from parseShaderString() itself, which is called many times per
-   * shader rebuild - so a cyclic/duplicate error is reported once per rebuild, not once per
-   * shader-string field. Cyclic names degrade to "0.0" (see expandDependentExpressions), so
-   * shader construction still produces valid (if temporarily wrong) GLSL.
+   * Rebuilds expandedExpressionDefs (name -> fully expanded definition), reporting any
+   * duplicate or cyclic names. Called once per updateShaders(), so that errors are reported
+   * once. Cyclic names become "0.0", so that the shaders still compile.
    */
   function refreshExpressionExpansions() {
     const nameVals = getExpressionNameVals();
@@ -9635,27 +10382,6 @@ async function VisualPDE(url) {
     }
   }
 
-  function formatLabelNum(num, depth) {
-    return num.toPrecision(depth);
-  }
-
-  function shortestStringNum(num, depth) {
-    num = parseFloat(num);
-    const dec = num.toFixed(depth);
-    const sig = num.toPrecision(depth);
-    return dec.length < sig.length ? dec : sig;
-  }
-
-  function formatLabels(min, max) {
-    const depth = 3;
-    // Check if both numbers are close to zero, in which case use exponential notation.
-    if (Math.abs(min) < 0.001 && Math.abs(max) < 0.001) {
-      return [min.toExponential(depth - 1), max.toExponential(depth - 1)];
-    }
-    // Otherwise, use the shorter of dp or sig fig for each.
-    return [shortestStringNum(min, depth), shortestStringNum(max, depth)];
-  }
-
   function configureTimeDisplay() {
     if (options.timeDisplay) {
       $("#timeDisplay").show();
@@ -9710,17 +10436,11 @@ async function VisualPDE(url) {
   function updateIntegralDisplay() {
     if (options.integrate) {
       fillBuffer();
-      let dA;
-      if (options.dimension == 1) {
-        dA = uniforms.dx.value;
-      } else if (options.dimension == 2) {
-        dA = uniforms.dx.value * uniforms.dy.value;
-      }
       let total = 0;
       for (let i = 0; i < buffer.length; i += 4) {
         total += buffer[i] * (1 - buffer[i + 1]);
       }
-      total *= dA;
+      total *= areaElement();
       $("#integralValue").html(formatLabelNum(total, 4));
       checkColourbarPosition();
     }
@@ -9729,6 +10449,12 @@ async function VisualPDE(url) {
   function checkForNaN() {
     // Check to see if a NaN value is in the first entry of the simulation array, which would mean that we've hit overflow or instability.
     const valueRange = setMinMaxValGPU();
+    // On WebGPU, the range is read back asynchronously: until one of the current state has
+    // arrived (e.g. just after a reset), check again later rather than act on an old one.
+    if (gpuDisplay && !gpuDisplay.minMaxCurrent) {
+      NaNTimer = setTimeout(checkForNaN, 1000);
+      return;
+    }
     if (
       (shouldCheckNaN &&
         (!isFinite(valueRange[0]) ||
@@ -9776,17 +10502,23 @@ async function VisualPDE(url) {
           buffer,
         );
       } catch {
-        alert(
-          "Sadly, your configuration is not fully supported by VisualPDE. Some features may not work as expected, but we encourage you to try!",
-        );
+        alertUnsupportedConfiguration();
       }
       bufferFilled = true;
     }
   }
 
-  function setMinMaxValGPU() {
-    // Get the min and max vals in postTexture, using a shader to compute min and max on the GPU.
-    simDomain.material = minMaxMaterial;
+  // For when the browser can't read back what the simulation computes.
+  function alertUnsupportedConfiguration() {
+    alert(
+      "Sadly, your configuration is not fully supported by VisualPDE. Some features may not work as expected, but we encourage you to try!",
+    );
+  }
+
+  // Reduces postTexture to a single texel through reductionTextures, using material (whose
+  // uniforms are minMaxUniforms), and reads it back, or returns null if it can't be read.
+  function reducePostTexture(material) {
+    simDomain.material = material;
     minMaxUniforms.textureSource.value = postTexture.texture;
     minMaxUniforms.srcResolution.value = new THREE.Vector2(nXDisc, nYDisc);
     minMaxUniforms.firstFlag.value = true;
@@ -9810,48 +10542,36 @@ async function VisualPDE(url) {
         1,
         smallBuffer,
       );
-      return [smallBuffer[0], smallBuffer[1]];
+      return smallBuffer;
     } catch {
-      alert(
-        "Sadly, your configuration is not fully supported by VisualPDE. Some features may not work as expected, but we encourage you to try!",
-      );
-      return [0, 1];
+      alertUnsupportedConfiguration();
+      return null;
     }
   }
 
+  function setMinMaxValGPU() {
+    if (gpuDisplay) {
+      // The reduction is read back asynchronously, so this returns the latest result and,
+      // when a new one arrives, applies it if the colour range is being set automatically
+      // or a snap is waiting for it (see setColourRangeSnap).
+      return gpuDisplay.requestMinMax((minMax) => {
+        const wanted = options.autoSetColourRange || gpuSnapPending;
+        gpuSnapPending = false;
+        if (!wanted) return;
+        if (minMax[0] == cLims[0] && minMax[1] == cLims[1]) return;
+        applyColourRange(minMax);
+        renderIfNotRunning();
+      });
+    }
+    // Get the min and max vals in postTexture, using a shader to compute min and max on the GPU.
+    const reduced = reducePostTexture(minMaxMaterial);
+    return reduced ? [reduced[0], reduced[1]] : [0, 1];
+  }
+
+  // The sums of each of postTexture's channels (so of up to 4 global integrands at once),
+  // computed on the GPU.
   function computeTextureSumGPU() {
-    // Get the sum of vals in postTexture, using a shader to compute this on the GPU. Returns
-    // all 4 (r,g,b,a) channel sums at once - sumShader() sums each channel independently, so
-    // this doubles as the reduction for up to 4 simultaneous global integrals.
-    simDomain.material = sumMaterial;
-    minMaxUniforms.textureSource.value = postTexture.texture;
-    minMaxUniforms.srcResolution.value = new THREE.Vector2(nXDisc, nYDisc);
-    for (const curTex of reductionTextures) {
-      renderer.setRenderTarget(curTex);
-      renderer.render(simDomain, simCamera);
-      minMaxUniforms.textureSource.value = curTex.texture;
-      minMaxUniforms.srcResolution.value = new THREE.Vector2(
-        curTex.width,
-        curTex.height,
-      );
-    }
-    try {
-      const smallBuffer = new Float32Array(4);
-      renderer.readRenderTargetPixels(
-        reductionTextures.slice(-1)[0],
-        0,
-        0,
-        1,
-        1,
-        smallBuffer,
-      );
-      return smallBuffer;
-    } catch {
-      alert(
-        "Sadly, your configuration is not fully supported by VisualPDE. Some features may not work as expected, but we encourage you to try!",
-      );
-      return new Float32Array(4);
-    }
+    return reducePostTexture(sumMaterial) ?? new Float32Array(4);
   }
 
   function checkColourbarPosition() {
@@ -9947,7 +10667,9 @@ async function VisualPDE(url) {
   // Wraps the logic gating whether "What's new" popups should be shown, so
   // it can diverge from shouldShowErrors() independently in future.
   function shouldShowUpdatesMessage() {
-    return shouldShowErrors();
+    // Automated tests (see initTestHooks) can't dismiss the popup, which would otherwise block
+    // the rest of the start-up sequence.
+    return shouldShowErrors() && !params.has("testHooks");
   }
 
   // Shows the "What's new" popup identified by id, provided today's date is
@@ -10050,29 +10772,17 @@ async function VisualPDE(url) {
     ).split(" ");
     const declaration =
       /\b(?:float|int|bool|vec\d|ivec\d|bvec\d|mat\d|sampler2D|void)\s+(\w+)\b/g;
-    const schemeStages = [
-      "FE",
-      "AB2",
-      "Mid1",
-      "Mid2",
-      "RK41",
-      "RK42",
-      "RK43",
-      "RK44",
-    ];
-    // RDShaderTop(MRT) ends inside computeRHS, where the reaction terms are evaluated, so
+        // RDShaderTop(MRT) ends inside computeRHS, where the reaction terms are evaluated, so
     // all of it counts.
-    const names = new Set(
-      glslReservedWords.concat(["main", "MINX", "MINY", "ind"]),
-    );
-    for (const stage of schemeStages) {
+    const names = new Set(glslReservedWords.concat(["main", "MINX", "MINY", "ind"]));
+    for (const stage of SCHEME_STAGES) {
       for (const top of [RDShaderTop(stage), RDShaderTopMRT(stage)]) {
         for (const match of top.matchAll(declaration)) names.add(match[1]);
       }
     }
     const shaders = [
-      ...schemeStages.map(RDShaderMain),
-      ...schemeStages.map(RDShaderMainMRT),
+      ...SCHEME_STAGES.map(RDShaderMain),
+      ...SCHEME_STAGES.map(RDShaderMainMRT),
       RDShaderUpdateCross(),
       RDShaderBot(),
       RDShaderEnforceDirichletTop(),
@@ -10094,6 +10804,17 @@ async function VisualPDE(url) {
       probeShaderMRT(),
       globalIntegralShader(),
       globalIntegralShaderMRT(),
+      // What these shaders' STATE_STENCIL placeholders are filled in with.
+      ...["uvwq", "uvwq2"].map((prefix) =>
+        stateStencilShader({
+          prefix,
+          fetch: (c) => `texture2D(textureSource, ${c})`,
+          texel: "vec2(1.0)",
+          h: ["dx", "dy"],
+          masks: { L: "vec4(1.0)", R: "vec4(1.0)", T: "vec4(1.0)", B: "vec4(1.0)" },
+          twoD: true,
+        }),
+      ),
     ];
     for (const shader of shaders) {
       for (const match of shaderOutsideHelperFunctions(shader).matchAll(
@@ -10106,26 +10827,6 @@ async function VisualPDE(url) {
     return shaderReservedNames;
   }
 
-  // The text of a shader that's at global scope or in main(), without comments or functions'
-  // parameters (which are local to them).
-  function shaderOutsideHelperFunctions(shader) {
-    const code = shader
-      .replace(/\/\/.*$/gm, "")
-      .replace(/\/\*[\s\S]*?\*\//g, "");
-    let depth = 0;
-    let inMain = false;
-    let header = "";
-    let out = "";
-    for (const c of code) {
-      if (depth == 0 && c == "{") inMain = /\bmain\s*\(\s*\)\s*$/.test(header);
-      if (depth == 0 || inMain) out += c;
-      if (depth == 0) header = c == ";" || c == "{" ? "" : header + c;
-      if (c == "{") depth++;
-      if (c == "}" && --depth == 0) inMain = false;
-    }
-    return out.replace(/\([^()]*\)\s*\{/g, "() {");
-  }
-
   function isReservedName(name, exclusions) {
     if (exclusions == undefined) exclusions = [];
     // GLSL reserves names beginning gl_ or containing two underscores in a row.
@@ -10134,18 +10835,6 @@ async function VisualPDE(url) {
       let regex = new RegExp("\\b" + badName + "\\b", "g");
       return regex.test(name);
     });
-  }
-
-  function replaceUserDefReac(str, regex, input) {
-    // Insert user-defined input into str in place of original.
-    // E.g. str = some TeX, regex = /\bf\b/g; input = "2*a".
-    // If the input is 0, just remove the original from str.
-    if (input.replace(/\s+/g, "  ").trim() == "0")
-      return str.replaceAll(regex, "");
-    // If the input contains letters (like parameters), insert it with delimiters.
-    if (input.match(/[a-zA-Z]/)) return str.replaceAll(regex, input);
-    // If it's just a scalar, keep the original, but replace old species with new.
-    return str;
   }
 
   function replaceUserDefTimescale(str, regex, input) {
@@ -10157,22 +10846,6 @@ async function VisualPDE(url) {
     // If the input contains a + or -, add parentheses.
     if (input.match(/[\+\-]/)) input = "(" + input + ")";
     return str.replaceAll(regex, input);
-  }
-
-  function replaceUserDefDiff(str, regex, input, delimiters) {
-    // Insert user-defined input into str in place of original, surrounded by delimiters.
-    // E.g. str = some TeX, regex = /(D_{uu}) (\\vnabla u)/g; input = "2*a"; delimiters = " ";
-    // If the input is 0, just remove the original from str.
-    if (delimiters == undefined) delimiters = "  ";
-    // Special cases.
-    let trimmed = input.replace(/\s+/g, "  ").trim();
-    if (["0", "0.0", "-0", "-0.0", "+0", "+0.0"].includes(trimmed))
-      return str.replaceAll(regex, "");
-    if (trimmed == "1" || trimmed == "1.0") return str.replaceAll(regex, "$2");
-    if (trimmed == "-1" || trimmed == "-1.0")
-      return str.replaceAll(regex, delimiters[0] + "-" + delimiters[1] + "$2");
-    // Otherwise, just do the substitution.
-    return str.replaceAll(regex, delimiters[0] + input + delimiters[1] + "$2");
   }
 
   function configurePlotType() {
@@ -10530,20 +11203,19 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Computes the brightness of a given color represented as an array of RGB values.
-   * @param {number[]} col - An array of RGB values representing a color.
-   * @returns {number} The brightness of the color.
-   */
-  function computeColourBrightness(col) {
-    return col.reduce((a, b) => a + b, 0) / 3;
-  }
-
-  /**
    * Sets the range of the colour axis based on the extremes of the computed values.
    * @returns {void}
    */
   function setColourRangeSnap() {
-    cLims = setMinMaxValGPU();
+    applyColourRange(setMinMaxValGPU());
+    // On WebGPU, that's the latest range found, which may be of an earlier state, so the
+    // range being found now is applied too when it arrives.
+    if (gpuBackend) gpuSnapPending = true;
+  }
+
+  // Sets the colour range to [min, max].
+  function applyColourRange([min, max]) {
+    cLims = [min, max];
     options.minColourValue = String(cLims[0]);
     options.maxColourValue = String(cLims[1]);
     updateView("minColourValue");
@@ -10583,10 +11255,6 @@ async function VisualPDE(url) {
    * Parses species names from options.
    * @returns {string[]} An array of parsed species names.
    */
-  // NB: slicing to defaultSpecies.length (now 8) means this will accept up to 8 custom
-  // names as soon as they're typed, even though the numSpecies dropdown (and everything
-  // downstream of it) is still capped at 4 until the GUI stage of the 8-species upgrade.
-  // Harmless only because nothing currently reachable from the UI can set numSpecies>4.
   function parseSpeciesNamesFromOptions() {
     return options.speciesNames
       .replaceAll(/\W+/g, " ")
@@ -10705,7 +11373,7 @@ async function VisualPDE(url) {
           defaultStrings[key],
           defaultSpecies,
           listOfSpecies,
-          "_(?:[xy][xybf]?)",
+          SPECIES_SUFFIX_PATTERN,
         ),
       );
     });
@@ -10741,7 +11409,7 @@ async function VisualPDE(url) {
             options[key],
             oldListOfSpecies,
             listOfSpecies,
-            "_(?:[xy][xybf]?)",
+            SPECIES_SUFFIX_PATTERN,
           );
         }
       }
@@ -10754,7 +11422,7 @@ async function VisualPDE(url) {
             view[key],
             oldListOfSpecies,
             listOfSpecies,
-            "_(?:[xy][xybf]?)",
+            SPECIES_SUFFIX_PATTERN,
           );
         }
       });
@@ -10768,7 +11436,7 @@ async function VisualPDE(url) {
             savedOptions[key],
             oldListOfSpecies,
             listOfSpecies,
-            "_(?:[xy][xybf]?)",
+            SPECIES_SUFFIX_PATTERN,
           );
         }
       }
@@ -10781,7 +11449,7 @@ async function VisualPDE(url) {
             view[key],
             oldListOfSpecies,
             listOfSpecies,
-            "_(?:[xy][xybf]?)",
+            SPECIES_SUFFIX_PATTERN,
           );
         }
       });
@@ -10815,38 +11483,6 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Replaces all the symbols from originals, found as whole words, with those in replacements, allowing for an optional trailing regex.
-   * @param {string} str - The string to replace symbols in.
-   * @param {string[]} originals - The original symbols to replace.
-   * @param {string[]} replacements - The replacement symbols.
-   * @param {string} [optional] - An optional trailing regex.
-   * @returns {string} The string with replaced symbols.
-   */
-  function replaceSymbolsInStr(str, originals, replacements, optional) {
-    if (optional == undefined) optional = "";
-    // Delimit the placeholders with private-use characters so that they can't clash with user text.
-    const placeholders = new Array(originals.length)
-      .fill(0)
-      .map((x, i) => "\uE000" + i.toString() + "\uE001");
-    let regex;
-    // Substitute in placeholders first.
-    for (var ind = 0; ind < originals.length; ind++) {
-      // An empty original would match at every word boundary.
-      if (!originals[ind]) continue;
-      regex = new RegExp(
-        "\\b(" + originals[ind] + ")(" + optional + ")?\\b",
-        "g",
-      );
-      str = str.replaceAll(regex, placeholders[ind] + "$2");
-    }
-    // Now swap the placeholders for the new reactions.
-    for (var ind = 0; ind < placeholders.length; ind++) {
-      str = str.replaceAll(placeholders[ind], replacements[ind]);
-    }
-    return str;
-  }
-
-  /**
    * Sets the xy coordinates of the display line, scaling y by options.threeDHeightScale.
    * @param {Object} lineObj - The line object to set the coordinates for.
    * @param {Array<Array<number>>} xy - The xy coordinates to set.
@@ -10863,6 +11499,34 @@ async function VisualPDE(url) {
     }
     start.needsUpdate = true;
     end.needsUpdate = true;
+    if (lineObj.material.dashed) setLineDistances(lineObj);
+  }
+
+  /**
+   * Sets the distance along a dashed line at the start and end of each of its segments, in
+   * units of half the canvas's height. These are the units of LineMaterial's linewidth (as
+   * the line is widened in clip space, with its resolution left at (1, 1)), so that dashes
+   * are measured on the screen in proportion to the thickness of a horizontal line.
+   * @param {Object} lineObj - The line object, with instanceDistanceStart/End attributes.
+   */
+  function setLineDistances(lineObj) {
+    const start = lineObj.geometry.attributes.instanceStart;
+    const end = lineObj.geometry.attributes.instanceEnd;
+    const distances = lineObj.geometry.attributes.instanceDistanceStart;
+    // Scale from world coordinates to these units.
+    const scaleX = 2 / (camera.right - camera.left) / aspectRatio;
+    const scaleY = 2 / (camera.top - camera.bottom);
+    const array = distances.data.array;
+    let total = 0;
+    for (let i = 0; i < start.count; i++) {
+      array[2 * i] = total;
+      total += Math.hypot(
+        scaleX * (end.getX(i) - start.getX(i)),
+        scaleY * (end.getY(i) - start.getY(i)),
+      );
+      array[2 * i + 1] = total;
+    }
+    distances.data.needsUpdate = true;
   }
 
   /**
@@ -10908,36 +11572,6 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Linearly interpolates between two arrays v1 and v2, with t in [0,1].
-   *
-   * @param {Array} v1 - The first array to interpolate from.
-   * @param {Array} v2 - The second array to interpolate to.
-   * @param {number} t - The interpolation factor, in the range [0, 1].
-   * @returns {Array} The interpolated array.
-   */
-  function lerpArrays(v1, v2, t) {
-    // Linear interpolation of arrays v1 and v2, with t in [0,1].
-    let res = new Array(v1.length);
-    for (let i = 0; i < res.length; i++) {
-      res[i] = lerp(v1[i], v2[i], t);
-    }
-    return res;
-  }
-
-  /**
-   * Linear interpolation between two values.
-   * @param {number} a - The starting value.
-   * @param {number} b - The ending value.
-   * @param {number} t - The interpolation factor, between 0 and 1.
-   * @returns {number} The interpolated value.
-   */
-  function lerp(a, b, t) {
-    // Linear interpolation between a and b, with t in [0,1].
-    t = t.clamp(0, 1);
-    return (1 - t) * a + t * b;
-  }
-
-  /**
    * Sets the line width for the line material and overlay line material.
    */
   function setLineWidth() {
@@ -10945,6 +11579,28 @@ async function VisualPDE(url) {
     overlayLineMaterial.linewidth = 0.01 * options.overlayLineWidthMul;
     lineMaterial.needsUpdate = true;
     overlayLineMaterial.needsUpdate = true;
+    setOverlayLineStyle();
+  }
+
+  /**
+   * Sets the overlay line material's dashes from options.overlayLineStyle, scaled with the
+   * line's thickness.
+   */
+  function setOverlayLineStyle() {
+    // The length of each dash (round ends included) and of each gap, in units of half the
+    // line's thickness. Other styles are solid.
+    const pattern = {
+      dotted: [2, 3],
+      dashed: [10, 6],
+      looselyDashed: [10, 14],
+    }[options.overlayLineStyle];
+    overlayLineMaterial.dashed = pattern != undefined;
+    if (pattern) {
+      [overlayLineMaterial.dashSize, overlayLineMaterial.gapSize] = pattern;
+      // Measure the distances along the line (see setLineDistances) in half-thicknesses.
+      overlayLineMaterial.dashScale = 1 / overlayLineMaterial.linewidth;
+      if (overlayLine) setLineDistances(overlayLine);
+    }
   }
 
   /**
@@ -11005,6 +11661,10 @@ async function VisualPDE(url) {
    * following synthetic click - lets us toggle the folder open/closed and select/deselect
    * its TeX highlight together, directly, on the very first tap.
    *
+   * The highlight lasts while the folder is open and visible: collapsing a folder around it
+   * (e.g. "Equations") clears it, and reopening that folder restores it. See
+   * syncFolderTapHighlights.
+   *
    * @param {dat.GUI} folder - The dat.GUI folder whose title bar should get the handler.
    * @param {Function} selectFun - Called (with args) to highlight, when the folder opens.
    * @param {Function} deselectFun - Called (with args) to un-highlight, when it closes.
@@ -11012,6 +11672,15 @@ async function VisualPDE(url) {
    */
   function setOnFolderTapToggle(folder, selectFun, deselectFun, args) {
     const title = folder.domElement.querySelector("li.title");
+    const entry = {
+      folder,
+      selectFun,
+      deselectFun,
+      args,
+      tapped: false,
+      selected: false,
+    };
+    tapToggledFolders.push(entry);
     // Track the touch's start position so a scroll gesture that happens to end (finger
     // lifted) over this title bar - e.g. scrolling a tall GUI panel on a small screen -
     // isn't misread as a tap; only a touchend close to where the touch started toggles.
@@ -11033,10 +11702,42 @@ async function VisualPDE(url) {
         if (Math.hypot(dx, dy) > TAP_MOVE_THRESHOLD_PX) return;
         e.preventDefault();
         folder.closed = !folder.closed;
-        (folder.closed ? deselectFun : selectFun)(args);
+        entry.tapped = !folder.closed;
+        syncFolderTapHighlights();
       },
       { passive: false },
     );
+  }
+
+  /**
+   * Highlights the TeX terms of each folder tapped open (see setOnFolderTapToggle) exactly
+   * while it is open and visible, so that closing or hiding a folder around it doesn't leave
+   * its terms highlighted with nothing visible in the menu to tap to clear them.
+   */
+  function syncFolderTapHighlights() {
+    tapToggledFolders.forEach((entry) => {
+      const shown =
+        entry.tapped && !entry.folder.closed && isFolderShown(entry.folder);
+      if (shown == entry.selected) return;
+      entry.selected = shown;
+      (shown ? entry.selectFun : entry.deselectFun)(entry.args);
+    });
+  }
+
+  /**
+   * Whether a dat.GUI folder's title bar is visible: not hidden, and inside no closed folder.
+   * (dat.GUI collapses a closed folder's rows to zero height, rather than hiding them.)
+   *
+   * @param {dat.GUI} folder
+   * @returns {boolean}
+   */
+  function isFolderShown(folder) {
+    const title = folder.domElement.querySelector("li.title");
+    if (title.getClientRects().length == 0) return false;
+    for (let f = folder.parent; f; f = f.parent) {
+      if (f.closed) return false;
+    }
+    return true;
   }
 
   /**
@@ -11147,14 +11848,8 @@ async function VisualPDE(url) {
   function getRawState() {
     stateBuffer = new Float32Array(nXDisc * nYDisc * 4);
     if (numGroups(Number(options.numSpecies)) > 1) {
-      // The real state lives in mrtSimTextures once numGroups>1 (simTextures is unused -
-      // see every other Stage 3+ MRT code path). readRenderTargetPixels can't read a
-      // specific attachment from a WebGLMultipleRenderTargets directly (it assumes a
-      // single-texture render target via renderTarget.texture.format/.type, which are
-      // undefined for the array `.texture` an MRT target exposes) - so copy each
-      // attachment out to a plain scratch target with the existing copy shader first, then
-      // read that. Found/fixed as part of the 8-species upgrade's Stage 11.5 (checkpoint
-      // save/restore was previously only capturing group 0, silently dropping species 5-8).
+      // readRenderTargetPixels can't read one attachment of a WebGLMultipleRenderTargets,
+      // so copy each attachment to a plain render target and read that.
       stateBufferGroup1 = new Float32Array(nXDisc * nYDisc * 4);
       const prevMaterial = simDomain.material;
       const prevTarget = renderer.getRenderTarget();
@@ -11207,6 +11902,16 @@ async function VisualPDE(url) {
    * Saves the current simulation state in memory as a buffer and creates a texture from it.
    */
   function saveSimState() {
+    if (gpuBackend) {
+      // Read back asynchronously, so return a promise that resolves once saved.
+      // The grid as it is now, which may change while the state is read back.
+      const dims = [nXDisc, nYDisc];
+      return gpuBackend.readState().then((groups) => {
+        [stateBuffer, stateBufferGroup1] = groups;
+        createCheckpointTexture(stateBuffer, dims, stateBufferGroup1);
+        checkpointExists = true;
+      });
+    }
     // Save the current state in memory as a buffer (getRawState also (re)populates
     // stateBufferGroup1 - a Float32Array once numGroups>1, undefined otherwise).
     getRawState();
@@ -11221,17 +11926,14 @@ async function VisualPDE(url) {
    * Saves a checkpoint of the simulation state and downloads it as a file.
    * If no checkpoint exists, creates one before downloading.
    */
-  function exportSimState() {
+  async function exportSimState() {
     // Save a checkpoint to file. If no checkpoint exists, create one.
     if (!checkpointExists) {
-      saveSimState();
+      await saveSimState();
     }
 
     // Download the buffer as a file, with the dimensions prepended. Group 1's (species 5-8)
-    // buffer, if present, is appended after group 0's - the file's total length beyond
-    // [header + group-0 buffer] signals its presence on load (see loadSimState), so this
-    // stays backward compatible with files exported before the 8-species upgrade without a
-    // format version bump.
+    // buffer, if present, is appended after group 0's (see loadSimState).
     // The checkpoint's own data and size (whether set here or imported), which needn't be
     // the grid's now.
     const { width, height, data } = checkpointTexture.image;
@@ -11256,10 +11958,7 @@ async function VisualPDE(url) {
     reader.onload = function () {
       const buff = new Float32Array(reader.result);
       // The first two elements are width and height; the next width*height*4 are group 0's
-      // (species 1-4) state. A file exported with species 5-8 active (Stage 11.5 of the
-      // 8-species upgrade) has a second, equally-sized block appended after that for group 1
-      // - detected by length here (rather than a format version field) so files exported
-      // before this upgrade still load identically.
+      // (species 1-4) state, and any after that are group 1's.
       const dims = buff.slice(0, 2);
       const group0Len = dims[0] * dims[1] * 4;
       const group0Buff = buff.slice(2, 2 + group0Len);
@@ -11363,11 +12062,11 @@ async function VisualPDE(url) {
    */
   function setDefaultRenderSize() {
     let scaleFactor = options.performanceMode ? 0.6 : devicePixelRatio;
-    renderer.setSize(
-      Math.round(scaleFactor * canvasWidth),
-      Math.round(scaleFactor * canvasHeight),
-      false,
-    );
+    const width = Math.round(scaleFactor * canvasWidth);
+    const height = Math.round(scaleFactor * canvasHeight);
+    // WebGPU draws at this size, which the unseen WebGL canvas needn't take up memory for.
+    if (gpuBackend) gpuRenderSize.set(width, height);
+    else renderer.setSize(width, height, false);
   }
 
   /**
@@ -11375,6 +12074,8 @@ async function VisualPDE(url) {
    * @param {string} message - The error message to display.
    */
   function throwError(message, fixButtonMessage, fixButtonFunc) {
+    // Recorded for the test hooks, whether or not errors are shown.
+    testErrors.push(message);
     if (!shouldShowErrors()) return;
     runningBeforeError = isRunning;
     try {
@@ -11613,9 +12314,6 @@ async function VisualPDE(url) {
       $("#deleteViewButton").addClass("hidden");
     }
     runMathJax();
-    if (options.views.length > 0) {
-      // fitty(".view_label", { maxSize: 32, minSize: 12, multiline: true });
-    }
   }
 
   /**
@@ -11840,12 +12538,8 @@ async function VisualPDE(url) {
     return str;
   }
 
-  // MRT counterpart of dirichletEnforceShader(), used only once numGroups(numSpecies)>1
-  // (Stage 11.5 of the 8-species upgrade). Deliberately skips the .replaceAll(/updated/g,
-  // "gl_FragColor") step the non-MRT version does: RDShaderDirichletX/Y already target
-  // "updated", and selectSpeciesInShaderStr's groupifyShaderStr needs that name intact to
-  // correctly retarget it to "updated2" for group-1 species - the single, final
-  // fragColor0/fragColor1 assignment happens once, in RDShaderEnforceDirichletBotMRT().
+  // MRT counterpart of dirichletEnforceShader(), used once numGroups(numSpecies)>1. Leaves
+  // "updated" alone, so that selectSpeciesInShaderStr can make it "updated2" for group 1.
   function dirichletEnforceShaderMRT(speciesInd, side) {
     let str = "";
     str += selectSpeciesInShaderStr(
@@ -12070,6 +12764,10 @@ async function VisualPDE(url) {
       domainWidth: domainWidth,
       aspectRatio: aspectRatio,
       canvas: canvas.getBoundingClientRect(),
+      backend: gpuBackend ? "webgpu" : "webgl",
+      webGPUAdapter: gpuAdapterInfo,
+      webGPUWorkgroupSize: gpuBackend?.workgroupSize,
+      webGPUFallback: webGPUFailureReason(),
     });
     copyToClipboard(str);
   }
@@ -12197,16 +12895,10 @@ async function VisualPDE(url) {
 
   /**
    * Returns the fields of `options` that the simulation is currently tuning on the user's
-   * behalf, and which therefore shouldn't be enough on their own to replace the URL:
-   * optimiseFPS settles numTimestepsPerFrame over the first seconds of a simulation, and
-   * autoSetColourRange rewrites the colour limits several times a second for as long as
-   * it's enabled. Rewriting a tidy ?preset=... link into a long options string off the back
-   * of the first would be surprising, and off the back of the second would mean rebuilding
-   * the URL for as long as the simulation runs, and never letting it settle. The simulation
-   * overwrites both within
-   * a frame or two of the user setting them by hand, so nothing is lost by ignoring them:
-   * whatever they currently hold is still written into the URL as soon as anything else
-   * changes it.
+   * behalf (numTimestepsPerFrame, via optimiseFPS, and the colour limits, via
+   * autoSetColourRange), which shouldn't on their own replace the URL: otherwise a tidy
+   * ?preset=... link would be replaced unprompted, and with the colour limits, again and
+   * again. Their values are still written into the URL whenever anything else changes it.
    * @returns {string[]} The names of the fields currently being tuned automatically.
    */
   function autoTunedOptionNames() {
@@ -12600,13 +13292,6 @@ async function VisualPDE(url) {
     }
   }
 
-  function getDuplicates(strarr) {
-    const seen = {};
-    let dups = [];
-    strarr.forEach((e) => (seen[e] ? dups.push(e) : (seen[e] = true)));
-    return Array.from(new Set(dups));
-  }
-
   /**
    * Creates arrows and adds them to the scene.
    */
@@ -12778,27 +13463,6 @@ async function VisualPDE(url) {
   }
 
   /**
-   * The `sortObject()` function is used to sort the keys of an object in case-insensitive alphabetical order and return a new object with the sorted keys.
-   *
-   * @param {Object} obj - The input object to be sorted.
-   *
-   * The function first gets the keys of the object and sorts them using the `sort()` method with a custom comparator function that compares the keys in a case-insensitive manner.
-   * It then uses the `reduce()` method to create a new object with the sorted keys and their corresponding values from the original object.
-   *
-   * @returns {Object} - The new object with keys sorted in case-insensitive alphabetical order.
-   */
-  function sortObject(obj) {
-    return Object.keys(obj)
-      .sort(function (a, b) {
-        return a.toLowerCase().localeCompare(b.toLowerCase());
-      })
-      .reduce(function (result, key) {
-        result[key] = obj[key];
-        return result;
-      }, {});
-  }
-
-  /**
    * The `replaceMINXMINY()` function is used to replace occurrences of 'MINX' and 'MINY' in a string with the respective minimum X and Y values from the options object.
    *
    * @param {string} str - The input string, typically a shader code, where the placeholders 'MINX' and 'MINY' will be replaced.
@@ -12813,64 +13477,7 @@ async function VisualPDE(url) {
     return str;
   }
 
-  /**
-   * The `checkForCyclicDependencies()` function is used to check for cyclic dependencies in a directed graph of names
-   *
-   * @param {string} name - The name of the node to start the check from.
-   * @param {Object} doneDict - An object that keeps track of the nodes that have been checked.
-   * @param {Array} stack - An array that represents the current path of nodes being checked.
-   * @param {Object} dependencies - An object that maps each node to an array of its dependencies.
-   * @param {Array} badNames - An array that stores the paths that contain cyclic dependencies.
-   *
-   * The function uses a depth-first search algorithm to traverse the graph. If it encounters a node that is already in the current path, it has found a cycle, and it adds the cyclic path to `badNames`.
-   *
-   * @returns {Array} - Returns an array containing the updated `doneDict`, `stack`, and `badNames`.
-   */
-  function checkForCyclicDependencies(
-    name,
-    doneDict,
-    stack,
-    dependencies,
-    badNames,
-  ) {
-    // If we know the name is safe already, don't do anything.
-    if (name in doneDict) return [doneDict, stack.slice(0, -1), badNames];
-    // Find any names and check them.
-    for (const otherName of dependencies[name]) {
-      // Check if it's something we're already trying to evaluate.
-      if (stack.includes(otherName)) {
-        // We've hit a quantity that we're already trying to evaluate - cyclic!
-        // Record the name as bad so that we can throw an error.
-        badNames.push(stack.slice(stack.indexOf(otherName)));
-      } else {
-        // Otherwise, check for its dependencies.
-        [doneDict, , badNames] = checkForCyclicDependencies(
-          otherName,
-          doneDict,
-          [...stack, otherName],
-          dependencies,
-          badNames,
-        );
-      }
-    }
-    // Record that we've done this name.
-    doneDict[name] = true;
-    return [doneDict, stack.slice(0, -1), badNames];
-  }
-
-  /**
-   * The `configureCursorDisplay()` function is used to set the cursor display on a canvas element with the id "simCanvas" based on certain conditions.
-   *
-   * Initially, it sets the cursor to the default style ("auto").
-   * If the brush is not enabled or the plot type is either "surface" or "line", the function returns and no further changes are made to the cursor.
-   * If the plot type is "plane", the cursor style is set based on the brush type:
-   * - If the brush type is "circle", the cursor is set to a circle image.
-   * - If the brush type is "hline", the cursor is set to a horizontal line image.
-   * - If the brush type is "vline", the cursor is set to a vertical line image.
-   * - If the brush type is "square", the cursor is set to a square image.
-   *
-   * The `$("#simCanvas").css("cursor", "url('images/cursor-circle.svg') 12 12, auto")` line sets the cursor to an image. The "12 12" part specifies the position of the hotspot, or the cursor's active point. The "auto" part is a fallback cursor style in case the image cannot be displayed.
-   */
+  // Shows the brush's shape as the cursor over a plane plot, if the brush is enabled.
   function configureCursorDisplay() {
     // Default cursor.
     $("#simCanvas").css("cursor", "auto");
@@ -12917,31 +13524,8 @@ async function VisualPDE(url) {
     }
   }
 
-  /**
-   * The `isEmptyString()` function checks if a given string is empty or contains only whitespace characters.
-   *
-   * @param {string} str - The string to check.
-   *
-   * The function uses a regular expression (`/^\s*$/`) to test the string. This regular expression matches strings that start and end with zero or more whitespace characters.
-   *
-   * @returns {boolean} - Returns true if the string is empty or contains only whitespace characters. Returns false otherwise.
-   */
-  function isEmptyString(str) {
-    return /^\s*$/.test(str);
-  }
-
-  /**
-   * Starts recording a video from the canvas.
-   * The function first checks if a recording is already in progress, and if so, it returns immediately.
-   * It then checks if the browser supports video recording, and if not, it throws an error.
-   * The video quality is set based on the value of the "video_quality" element in the DOM.
-   * A stream is captured from the canvas at a maximum of 30 frames per second.
-   * The MediaRecorder API is used to record the stream.
-   * When the recording is stopped, the video is created and downloaded.
-   * If the browser is not Chrome or Firefox, a message is shown.
-   * The recording automatically stops after 60 seconds.
-   * A timer is displayed showing the recording time.
-   */
+  // Records a video of the canvas, at most 30 frames per second and 60 seconds long, which
+  // is downloaded when the recording stops.
   function startRecording() {
     if (isRecording) return;
     isRecording = true;
@@ -13019,17 +13603,7 @@ async function VisualPDE(url) {
     }, 1000);
   }
 
-  /**
-   * The `stopRecording()` function is used to stop the video recording.
-   *
-   * If no recording is in progress, the function immediately returns.
-   * If a recording is in progress, it clears the recording timer and stops the MediaRecorder.
-   * The recording display is hidden and the interval that updates the recording time display is cleared.
-   * The recording time display is reset.
-   * The `isRecording` flag is set to false, indicating that no recording is currently in progress.
-   * If this is the first time a video has been recorded, a message is displayed to the user.
-   * This message can be closed by clicking on the close button, and it will not be shown again in future recording sessions.
-   */
+  // Stops any recording, and explains where the video went the first time.
   function stopRecording() {
     if (!isRecording) return;
     window.clearTimeout(recordingTimer);
@@ -13106,7 +13680,9 @@ async function VisualPDE(url) {
           options.timescale_4,
         ]
       : [1, 1, 1, 1];
-    const toSub = "vec4(" + scales.map(parseShaderString).join(",") + ")";
+    const parseScale = (str) =>
+      speciesFreeDerivativesOnly(parseShaderString(str), "timescales");
+    const toSub = "vec4(" + scales.map(parseScale).join(",") + ")";
     // Used only by the MRT (>4-species) Forward Euler shader (RDShaderMainMRT). Replaced
     // before TIMESCALES since "TIMESCALESGROUP1" contains "TIMESCALES" as a prefix and the
     // TIMESCALES regex below has no word-boundary anchoring - doing this one first avoids it
@@ -13121,7 +13697,7 @@ async function VisualPDE(url) {
         ]
       : [1, 1, 1, 1];
     const toSubGroup1 =
-      "vec4(" + scalesGroup1.map(parseShaderString).join(",") + ")";
+      "vec4(" + scalesGroup1.map(parseScale).join(",") + ")";
     str = str.replaceAll(/TIMESCALESGROUP1/g, toSubGroup1);
     return str.replaceAll(/TIMESCALES/g, toSub);
   }
@@ -13162,23 +13738,6 @@ async function VisualPDE(url) {
         "*float(textureCoords.y - step_y >= 0.0)*float(textureCoords.y + step_y <= 1.0)";
     }
     return str;
-  }
-
-  /**
-   * Replaces all occurrences of a substring in a string with a highlighted version of the substring.
-   * @param {string} str - The string to search and replace in.
-   * @param {string} substr - The substring to search for and replace.
-   * @param {string} [highlightClass="highlight"] - The CSS class to apply to the highlighted substring.
-   * @returns {string} The modified string with highlighted substrings.
-   */
-  function highlightStringinString(str, substr, highlightClass) {
-    if (highlightClass == undefined) {
-      highlightClass = "highlight";
-    }
-    return str.replaceAll(
-      substr,
-      `<span class="${highlightClass}">${substr}</span>`,
-    );
   }
 
   /**
@@ -13249,9 +13808,6 @@ async function VisualPDE(url) {
       document
         .getElementById("equation_display")
         .classList.toggle("hidden-aug");
-      // document
-      //   .getElementById("typesetCustomEqsButtonRow")
-      //   .classList.toggle("hidden-aug");
       leftGUI.domElement.firstChild.classList.toggle("hidden-aug");
       document.getElementById("left_ui_arrow").classList.toggle("hidden-aug");
       $(".ui.ui_button").toggleClass("hidden-aug");
@@ -13301,8 +13857,18 @@ async function VisualPDE(url) {
           uniforms.probeU.value = x;
           uniforms.probeV.value = y;
           uniforms.probeUVs.value = true;
-          // Update the stored XY location of the probe, performed during postprocessing.
-          postprocess(true);
+          if (gpuBackend) {
+            // As the probe shader converts the clicked point to the domain's coordinates,
+            // but now, rather than once a probe has been read back asynchronously.
+            options.probeX = x * uniforms.L_x.value + evaluateDomainExpression(options.minX);
+            options.probeY = y * uniforms.L_y.value + evaluateDomainExpression(options.minY);
+            refreshGUI(viewsGUI);
+            updateView("probeX");
+            updateView("probeY");
+          } else {
+            // Update the stored XY location of the probe, performed during postprocessing.
+            postprocess(true);
+          }
           setProbeShader();
           uniforms.probeUVs.value = false;
           document.getElementById("clickDetector").classList.add("hidden");
@@ -13500,83 +14066,8 @@ async function VisualPDE(url) {
     return str;
   }
 
-  /**
-   * Replaces occurrences of Gauss(blah) with correct shader syntax.
-   *
-   * @param {string} str - The input string to be modified.
-   * @returns {string} The modified string.
-   */
-  function replaceGauss(str) {
-    // Find all calls to Gauss in the string.
-    const calls = findAllFunCalls(str, "Gauss");
-
-    // If there are no calls to Gauss, return the string unchanged.
-    if (calls.length == 0) return str;
-
-    // Sort matches in reverse order (innermost to outermost).
-    calls.sort((a, b) => b.start - a.start);
-
-    let output = str;
-
-    for (const { start, end, args } of calls) {
-      // Default to no change.
-      let replacement = output.slice(start, end);
-      // Replace Gauss(meanx, meany, sx, sy, rho) with Gauss(x, y, meanx, meany, sx, sy, rho).
-      if (args.length == 5) {
-        replacement = `Gauss(x,y,${args[0]},${args[1]},${args[2]},${args[3]},${args[4]})`;
-      } else if (args.length == 4) {
-        // Replace Gauss(meanx, meany, sx, sy) with Gauss(x, y, meanx, meany, sx, sy, 0).
-        replacement = `Gauss(x,y,${args[0]},${args[1]},${args[2]},${args[3]},0)`;
-      } else if (args.length == 3) {
-        // Replace Gauss(meanx, meany, sd) with Gauss(x, y, meanx, meany, sd, sd, 0).
-        replacement = `Gauss(x,y,${args[0]},${args[1]},${args[2]},${args[2]},0)`;
-      } else if (args.length == 2) {
-        // Replace Gauss(mean, sd) with Gauss(x, y, mean, 0.5*L_y, sd, sd, 0).
-        replacement = `Gauss(x,y,${args[0]},0.5*L_y,${args[1]},${args[1]},0)`;
-      }
-      output = output.slice(0, start) + replacement + output.slice(end);
-    }
-
-    return output;
-  }
-
-  /**
-   * Replaces occurrences of Bump(blah) with correct shader syntax.
-   *
-   * @param {string} str - The input string to be modified.
-   * @returns {string} The modified string.
-   */
-  function replaceBump(str) {
-    // Find all calls to Bump in the string.
-    const calls = findAllFunCalls(str, "Bump");
-
-    // If there are no calls to Bump, return the string unchanged.
-    if (calls.length == 0) return str;
-
-    // Sort matches in reverse order (innermost to outermost).
-    calls.sort((a, b) => b.start - a.start);
-
-    let output = str;
-
-    for (const { start, end, args } of calls) {
-      // Default to no change.
-      let replacement = output.slice(start, end);
-      // If there are 2 arguments, replace with Bump(x, y, arg1, 0.5*L_y, arg2).
-      if (args.length == 2) {
-        replacement = `Bump(x,y,${args[0]},0.5*L_y,${args[1]})`;
-      }
-      // If there are 3 arguments, replace with Bump(x, y, arg1, arg2, arg3).
-      else if (args.length == 3) {
-        replacement = `Bump(x,y,${args[0]},${args[1]},${args[2]})`;
-      }
-      output = output.slice(0, start) + replacement + output.slice(end);
-    }
-
-    return output;
-  }
-
   function assignFragmentShader(material, shader) {
-    material.fragmentShader = shader.replaceAll(
+    material.fragmentShader = resolveRemainingStencilTokens(shader).replaceAll(
       /\bAUXILIARY_GLSL_FUNS\b/g,
       auxiliary_GLSL_funs(),
     );
@@ -13590,8 +14081,6 @@ async function VisualPDE(url) {
   function doneOptimising() {
     isOptimising = false;
   }
-
-  function queryOptimising() {}
 
   function becomingVisible() {
     // Allow optimisation to occur while the page is visible.
@@ -13635,13 +14124,9 @@ async function VisualPDE(url) {
   }
 
   /**
-   * Rebuilds the diffusion matrix popup's grid from scratch to match the current number of
-   * species and their diffusion coefficients. Each grid cell is a plain HTML input (dat.gui
-   * controllers don't support grid layouts) that proxies straight through to the matching
-   * dat.gui controller's own setValue()/__onFinishChange() on change, so autoCorrectSyntax/
-   * setRDEquations/setEquationDisplayType all run exactly as they do for every other
-   * controller in the app, with no duplicated logic - and the "Diffusion coefficients"
-   * folder's own controllers update in lockstep.
+   * Rebuilds the diffusion matrix popup's grid to match the current species and diffusion
+   * coefficients. Each cell is a plain input (dat.gui has no grid layout) that sets the
+   * matching dat.gui controller, so that a change takes effect as it would there.
    */
   function configureDiffusionMatrixGUI() {
     const n = parseInt(options.numSpecies);
@@ -13882,32 +14367,6 @@ async function VisualPDE(url) {
     }
   }
 
-  function sortBCsString(str) {
-    return (
-      str
-        .split(";")
-        .filter((s) => s.trim() != "")
-        .map((s) => s.trim())
-        .sort()
-        .join("; ") + ";"
-    );
-  }
-
-  function capitaliseFirstLetter(string) {
-    return string.charAt(0).toUpperCase() + string.slice(1);
-  }
-
-  function removeExtraWhitespace(str) {
-    while (str != (str = str.replace(/\s\s/g, " ")));
-    return str;
-  }
-
-  function removeEvalAt(str) {
-    return str
-      .replace("\\left.", "")
-      .replace("\\right\\rvert_{\\boundary}", "");
-  }
-
   function validateComboStr(indText) {
     let str = options["comboStr_" + indText];
     if (str.trim() == "") return;
@@ -14025,13 +14484,15 @@ async function VisualPDE(url) {
     configureProbe();
   }
 
+  // Adds the probe's value y at time x (which, on WebGPU, can be a little before the current
+  // time, as the probe is read back asynchronously).
   function addProbeData(x, y) {
     if (!probeChart) return;
-    if (!readyForProbeUpdate()) return;
+    if (x < probeChart.nextUpdateTime) return;
     // We try to target a certain number of data points in order to make the chart display nicely
     // in a small area.
     probeChart.nextUpdateTime =
-      uniforms.t.value + options.probeLength / probeChart.targetDataLength;
+      x + options.probeLength / probeChart.targetDataLength;
     addChartData(probeChart, x, y);
   }
 
@@ -14108,6 +14569,7 @@ async function VisualPDE(url) {
   }
 
   function clearProbe() {
+    gpuReadbackGeneration++;
     if (!probeChart) return;
     probeChart.dataStore = [];
     probeChart.nextUpdateTime = 0;
@@ -14134,17 +14596,6 @@ async function VisualPDE(url) {
     opts.y.suggestedMin = probeChart.limMin;
     opts.y.suggestedMax = probeChart.limMax;
     probeChart.update("none");
-  }
-
-  function setProbeAxes(min, max) {
-    if (!probeChart) return;
-    let opts = probeChart.options.scales;
-    opts.y.min = min;
-    opts.y.max = max;
-  }
-
-  function clearProbeAxes(min, max) {
-    if (!probeChart) return;
   }
 
   function readyForProbeUpdate() {
@@ -14181,19 +14632,6 @@ async function VisualPDE(url) {
     $(".ui").addClass("hidden");
   }
 
-  // Generate a QR code from the link to the current simulation.
-  function generateSimQR(url) {
-    // Remove any existing QR code.
-    $("#link_qr").empty();
-    const qrCode = new QRCode(document.getElementById("link_qr"), {
-      text: url,
-      width: 128,
-      height: 128,
-      colorDark: "#000000",
-      colorLight: "#ffffff",
-      correctLevel: QRCode.CorrectLevel.H,
-    });
-  }
 
   function shortenURL(base, opts) {
     // Abort any existing fetch request.
@@ -14302,6 +14740,7 @@ async function VisualPDE(url) {
             texture.image = image;
             texture.needsUpdate = true;
             uniforms.imageSourceOne.value = texture;
+            gpuBackend?.setImage(0, image);
           };
         }
         webcamTimer = setTimeout(function tick() {
@@ -14324,63 +14763,6 @@ async function VisualPDE(url) {
     }
   }
 
-  function findAllFunCalls(input, fun) {
-    const calls = [];
-    const regex = new RegExp(`\\b${fun}\\s*\\(`, "g");
-    let match;
-
-    while ((match = regex.exec(input)) !== null) {
-      let start = match.index + match[0].length - 1;
-      let depth = 1;
-      let end = start;
-
-      while (end < input.length && depth > 0) {
-        end++;
-        const char = input[end];
-        if (char === "(") depth++;
-        else if (char === ")") depth--;
-      }
-
-      if (depth === 0) {
-        const fullCall = input.slice(match.index, end + 1);
-        const argsStr = input.slice(start + 1, end);
-        const args = splitArgs(argsStr);
-        calls.push({
-          start: match.index,
-          end: end + 1,
-          fullCall,
-          args,
-        });
-      }
-    }
-
-    return calls;
-  }
-
-  // Argument splitter with nesting support
-  function splitArgs(str) {
-    const args = [];
-    let current = "";
-    let depth = 0;
-
-    for (let i = 0; i < str.length; i++) {
-      const char = str[i];
-
-      if (char === "," && depth === 0) {
-        args.push(current.trim());
-        current = "";
-      } else {
-        if (char === "(") depth++;
-        else if (char === ")") depth--;
-        current += char;
-      }
-    }
-
-    if (current.trim()) args.push(current.trim());
-
-    return args;
-  }
-
   function setAutoPauseStopValue() {
     try {
       autoPauseStopValue = evaluateWithParams(options.autoPauseAt);
@@ -14395,6 +14777,16 @@ async function VisualPDE(url) {
 
   // Evaluate a string with kinetic parameter substitutions.
   // Errors should be caught by the caller.
+  // Evaluates an expression for part of the domain (such as its minimum x), which may refer
+  // to the domain's size (L, L_x, L_y and L_min) as well as the parameters.
+  function evaluateDomainExpression(str) {
+    let expr = String(str);
+    for (const name of ["L_x", "L_y", "L_min", "L"]) {
+      expr = expr.replaceAll(new RegExp("\\b" + name + "\\b", "g"), "(" + uniforms[name].value + ")");
+    }
+    return evaluateWithParams(expr);
+  }
+
   function evaluateWithParams(str) {
     let regex;
     str = String(str);
@@ -14413,7 +14805,20 @@ async function VisualPDE(url) {
     document.title = str;
   }
 
+  // The area (in 2D) or length (in 1D) of each node's cell, for integrals over the domain.
+  function areaElement() {
+    return options.dimension == 1
+      ? uniforms.dx.value
+      : uniforms.dx.value * uniforms.dy.value;
+  }
+
   function updateGlobalIntegral() {
+    if (gpuDisplay) {
+      // Computed and used entirely on the GPU, so never read back.
+      syncGpuParams();
+      gpuDisplay.updateGlobals(gpuUniformValues(), areaElement());
+      return;
+    }
     simDomain.material = globalIntegralMaterial;
     if (numGroups(Number(options.numSpecies)) > 1) {
       uniforms.textureSource.value = mrtSimTextures[1].texture[0];
@@ -14423,12 +14828,7 @@ async function VisualPDE(url) {
     }
     renderer.setRenderTarget(postTexture);
     renderer.render(simScene, simCamera);
-    let dA;
-    if (options.dimension == 1) {
-      dA = uniforms.dx.value;
-    } else if (options.dimension == 2) {
-      dA = uniforms.dx.value * uniforms.dy.value;
-    }
+    const dA = areaElement();
     const sums = computeTextureSumGPU();
     uniforms.globalIntegralValue1.value = sums[0] * dA;
     uniforms.globalIntegralValue2.value = sums[1] * dA;

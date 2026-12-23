@@ -1,11 +1,269 @@
 // simulation_shaders.js
 
+import { ERFINV_GLSL } from "../rand_shader.js";
 import {
   groupOfSpecies,
   channelCharOfSpecies,
   diffusionLabel,
   reactionTokenOfSpecies,
 } from "./species_config.js";
+import { BASE_STENCIL, stencilName, outsideTests } from "./derivatives.js";
+
+const glslFloat = (n) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+
+/**
+ * Adds stencil points beyond the 9 that the simulation's templates hard-code (needed by
+ * derivatives of expressions, see derivatives.js) to RDShaderTop/RDShaderMain or their MRT
+ * counterparts. Each point (i, j) is fetched, passed to computeRHS and declared exactly as the
+ * BB point is, alongside it, so the templates are unchanged when there are none.
+ * @param {string} shader - The template's code.
+ * @param {number[][]} extra - The points to add, as [i, j] offsets in nodes.
+ * @param {string[]} [prefixes] - The stencil prefixes, one per species group.
+ * @returns {string} The shader code.
+ */
+export function addStencilPoints(shader, extra, prefixes = ["uvwq"]) {
+  if (!extra.length) return shader;
+  const names = extra.map(([i, j]) => stencilName(i, j));
+  const each = (indent, f) => names.map((n, k) => "\n" + indent + f(n, k)).join("");
+  shader = shader.replace(/^([ \t]*)vec2 textureCoordsBB = .*$/gm, (m, indent) =>
+    m +
+    each(
+      indent,
+      (n, k) =>
+        `vec2 textureCoords${n} = textureCoords + vec2(${glslFloat(extra[k][0])}*step_x, ${glslFloat(extra[k][1])}*step_y);`,
+    ),
+  );
+  for (const P of prefixes) {
+    shader = shader
+      .replace(new RegExp(`\\bvec4 ${P}BBIn\\b`, "g"), (m) =>
+        names.reduce((s, n) => s + `, vec4 ${P}${n}In`, m),
+      )
+      .replace(new RegExp(`^([ \\t]*)vec4 ${P}BB = ${P}BBIn;$`, "gm"), (m, indent) =>
+        m + each(indent, (n) => `vec4 ${P}${n} = ${P}${n}In;`),
+      )
+      .replace(new RegExp(`^([ \\t]*)vec4 ${P}BB;$`, "gm"), (m, indent) =>
+        m + each(indent, (n) => `vec4 ${P}${n};`),
+      )
+      .replace(
+        new RegExp(`^([ \\t]*)${P}BB = (.*\\btextureCoordsBB\\b.*);$`, "gm"),
+        (m, indent, value) =>
+          m +
+          each(
+            indent,
+            (n) => `${P}${n} = ${value.replaceAll(/\btextureCoordsBB\b/g, "textureCoords" + n)};`,
+          ),
+      )
+      // computeRHS calls.
+      .replace(new RegExp(`\\b${P}BB(?=, )`, "g"), (m) =>
+        names.reduce((s, n) => s + `, ${P}${n}`, m),
+      );
+  }
+  return shader;
+}
+
+const isFirstRing = ([i, j]) => Math.abs(i) + Math.abs(j) <= 1;
+
+// For a point (i, j) beyond an edge of the domain, from a node c nodes in from that edge
+// along the given axis (0 for x, 1 for y): how many nodes beyond the edge it is, its mirror
+// image in the edge node, and the edge node itself, all as offsets from the current node.
+// Only defined for the c that put the point beyond the edge, i.e. c < |offset along axis|.
+function beyondEdge([i, j], axis, c) {
+  const d = axis == 0 ? i : j;
+  const s = Math.sign(d);
+  const m = Math.abs(d) - c;
+  const along = (k) => (axis == 0 ? [k, j] : [i, k]);
+  return { m, mirror: along(s * (2 * c - Math.abs(d))), edge: along(s * c) };
+}
+
+/**
+ * The stencil points needed to fill in the given points wherever they lie beyond the domain's
+ * edges (see extendedGhostShader): the points themselves, plus the mirror images and edge
+ * nodes those are filled from, repeatedly. In a domain given by an indicator function, any
+ * node on the line through a point along each axis, as far from the node on either side, can
+ * be its mirror image or edge node, or be tested to find the edge.
+ * @param {number[][]} offsets - [i, j] offsets in nodes.
+ * @param {boolean} twoD - Whether there are edges in y.
+ * @param {Object} [opts]
+ * @param {boolean} [opts.customDomain] - Whether the domain is given by an indicator function.
+ * @param {boolean} [opts.firstRing] - Whether the first ring's points need filling in too,
+ *   as where no boundary condition shaders have filled them (see stateStencilShader).
+ * @param {number} [opts.below] - How many nodes on the near side of the edge are used.
+ * @returns {number[][]} Every point needed, sorted so that the order is stable.
+ */
+export function stencilClosure(
+  offsets,
+  twoD,
+  { customDomain = false, firstRing = false, below = 0 } = {},
+) {
+  const points = new Map(offsets.map((p) => [p.join(","), p]));
+  const queue = [...offsets];
+  while (queue.length) {
+    const p = queue.pop();
+    if (isFirstRing(p) && !(firstRing && p.some((c) => c != 0))) continue;
+    for (const axis of twoD ? [0, 1] : [0]) {
+      const d = Math.abs(p[axis]);
+      if (d == 0) continue;
+      const sources = [];
+      if (customDomain) {
+        // The edge is found along the axis through the node, and applies to the point's line.
+        for (let t = -d - below; t <= d; t++) {
+          sources.push(axis == 0 ? [t, p[1]] : [p[0], t], axis == 0 ? [t, 0] : [0, t]);
+        }
+      } else {
+        for (let c = 0; c < d; c++) {
+          const { mirror, edge } = beyondEdge(p, axis, c);
+          sources.push(mirror, edge);
+        }
+      }
+      for (const q of sources) {
+        {
+          if (!points.has(q.join(","))) {
+            points.set(q.join(","), q);
+            queue.push(q);
+          }
+        }
+      }
+    }
+  }
+  return [...points.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+}
+
+/**
+ * The stencil points of `points` that the templates don't already fetch.
+ * @param {number[][]} points
+ * @returns {number[][]}
+ */
+export function extraStencilPoints(points) {
+  const base = new Set(BASE_STENCIL.map((p) => p.join(",")));
+  return points.filter((p) => !base.has(p.join(",")));
+}
+
+/**
+ * Fills in the stencil points beyond the first ring (LL, RT and so on) wherever they lie
+ * beyond the domain's edges, consistently with each species' boundary conditions, as the
+ * Neumann, Robin and ghost shaders do for L, R, T and B:
+ *   - Neumann and Robin: even reflection in the edge node, plus the flux, so the point m
+ *     nodes beyond the edge is its mirror image plus 2*m*dx*robinRHS.
+ *   - Dirichlet: odd reflection in the edge node (2*edge - mirror).
+ *   - Ghost: the ghost value.
+ *   - Periodic: unchanged, as the textures wrap.
+ * Points beyond an edge in x are filled first, then those beyond an edge in y, from points
+ * that have already been filled in x, which handles the corners.
+ *
+ * In a domain given by an indicator function (customDomain), the edge along each axis is
+ * instead the last node before the first one, going out from the node along that axis, that
+ * customDomain.outside says is outside, as RDShaderRobinCustomDomainX/Y find it for L, R, T
+ * and B. The edges are found along the axes through the node, and points are reflected in
+ * them along their own row or column, so a point outside the domain only because of an edge
+ * in x isn't reflected in y as well. There, Neumann conditions reflect as above, except where the mirror image is itself
+ * outside (a part of the domain too thin to reflect in), when the point m nodes beyond the
+ * edge is the edge node plus m*dx*robinRHS, as those shaders' one-sided fallback. Dirichlet
+ * conditions need nothing, as every node outside the domain holds the boundary value.
+ * @param {number[][]} points - Every stencil point, from stencilClosure.
+ * @param {Object[]} species - Per species: its stencil prefix ("uvwq" or "uvwq2"), channel
+ *   ("r" etc.) and name, and its rule at each edge, {L, R, T, B}, each one of
+ *   {type: "periodic"}, {type: "reflect"}, {type: "dirichlet"} or {type: "ghost", value}.
+ * @param {boolean} twoD - Whether there are edges in y.
+ * @param {{outside: (q: number[], axis: number) => string}} [customDomain] - outside gives a
+ *   GLSL bool for whether the node at offset q is outside the domain, tested along axis.
+ * @returns {string} The shader code.
+ */
+export function extendedGhostShader(points, species, twoD, customDomain) {
+  if (customDomain) return customDomainGhostShader(points, species, twoD, customDomain);
+  const conditions = {
+    L: (c) => `textureCoords.x < ${glslFloat(c + 1)}*step_x`,
+    R: (c) => `textureCoords.x > 1.0 - ${glslFloat(c + 1)}*step_x`,
+    B: (c) => `textureCoords.y < ${glslFloat(c + 1)}*step_y`,
+    T: (c) => `textureCoords.y > 1.0 - ${glslFloat(c + 1)}*step_y`,
+  };
+  let out = "";
+  for (const axis of twoD ? [0, 1] : [0]) {
+    for (const p of points) {
+      if (isFirstRing(p) || p[axis] == 0) continue;
+      const side = axis == 0 ? (p[0] < 0 ? "L" : "R") : p[1] < 0 ? "B" : "T";
+      const h = axis == 0 ? "dx" : "dy";
+      for (const { prefix, channel, name, rules } of species) {
+        const rule = rules[side];
+        if (rule.type == "periodic") continue;
+        const at = (q) => prefix + stencilName(...q) + "." + channel;
+        const branches = [];
+        for (let c = 0; c < Math.abs(p[axis]); c++) {
+          const { m, mirror, edge } = beyondEdge(p, axis, c);
+          let value;
+          if (rule.type == "reflect") {
+            value = `${at(mirror)} + ${glslFloat(2 * m)}*(${h} * robinRHS${name}${side})`;
+          } else if (rule.type == "dirichlet") {
+            value = `2.0*${at(edge)} - ${at(mirror)}`;
+          } else {
+            value = `(${rule.value})`;
+          }
+          branches.push(`if (${conditions[side](c)}) {\n        ${at(p)} = ${value};\n    }`);
+        }
+        out += "\n    " + branches.join(" else ") + "\n";
+      }
+    }
+  }
+  return out;
+}
+
+function customDomainGhostShader(points, species, twoD, { outside }) {
+  const tests = outsideTests(outside);
+  let out = "";
+  for (const axis of twoD ? [0, 1] : [0]) {
+    for (const p of points) {
+      if (isFirstRing(p) || p[axis] == 0) continue;
+      const s = Math.sign(p[axis]);
+      const d = Math.abs(p[axis]);
+      // Points on the point's line, and nodes on the axis through the node.
+      const along = (t) => (axis == 0 ? [s * t, p[1]] : [p[0], s * t]);
+      const onAxis = (t) => (axis == 0 ? [s * t, 0] : [0, s * t]);
+      const side = axis == 0 ? (s < 0 ? "L" : "R") : s < 0 ? "B" : "T";
+      const h = axis == 0 ? "dx" : "dy";
+      for (const { prefix, channel, name, rules } of species) {
+        if (rules[side].type != "reflect") continue;
+        const at = (q) => prefix + stencilName(...q) + "." + channel;
+        const flux = `(${h} * robinRHS${name}${side})`;
+        const branches = [];
+        for (let k = 1; k <= d; k++) {
+          // The edge node is the last before the first node outside, k nodes along.
+          const edge = k - 1;
+          const m = d - edge;
+          const mirror = along(edge - m);
+          const value =
+            `${tests.test(onAxis(edge - m), axis)} ? ${at(along(edge))} + ${glslFloat(m)}*${flux}` +
+            ` : ${at(mirror)} + ${glslFloat(2 * m)}*${flux}`;
+          branches.push(`if (${tests.test(onAxis(k), axis)}) {\n        ${at(p)} = ${value};\n    }`);
+        }
+        out += "\n    " + branches.join(" else ") + "\n";
+      }
+    }
+  }
+  return out ? tests.declarations() + out : "";
+}
+
+// The passes of each timestepping scheme, each with its own material.
+export const SCHEME_STAGES = [
+  "FE",
+  "AB2",
+  "Mid1",
+  "Mid2",
+  "RK41",
+  "RK42",
+  "RK43",
+  "RK44",
+];
+
+// The number of state textures each pass reads.
+const NUM_INPUTS = {
+  FE: 2,
+  AB2: 2,
+  Mid1: 1,
+  Mid2: 2,
+  RK41: 1,
+  RK42: 2,
+  RK43: 3,
+  RK44: 4,
+};
 
 /**
  * Generates the top part of a shader for reaction-diffusion simulation based on the given timestepping scheme.
@@ -13,33 +271,7 @@ import {
  * @returns {string} The generated shader code.
  */
 export function RDShaderTop(type) {
-  let numInputs = 0;
-  switch (type) {
-    case "FE":
-      numInputs = 2;
-      break;
-    case "AB2":
-      numInputs = 2;
-      break;
-    case "Mid1":
-      numInputs = 1;
-      break;
-    case "Mid2":
-      numInputs = 2;
-      break;
-    case "RK41":
-      numInputs = 1;
-      break;
-    case "RK42":
-      numInputs = 2;
-      break;
-    case "RK43":
-      numInputs = 3;
-      break;
-    case "RK44":
-      numInputs = 4;
-      break;
-  }
+  const numInputs = NUM_INPUTS[type] ?? 0;
   let parts = [];
   parts[0] =
     "precision highp float; precision highp sampler2D; varying vec2 textureCoords;";
@@ -68,20 +300,7 @@ export function RDShaderTop(type) {
 
     AUXILIARY_GLSL_FUNS
 
-    const float ALPHA = 0.147;
-    const float INV_ALPHA = 1.0 / ALPHA;
-    const float BETA = 2.0 / (pi * ALPHA);
-    float erfinv(float pERF) {
-      float yERF;
-      if (pERF == -1.0) {
-        yERF = log(1.0 - (-0.99)*(-0.99));
-      } else {
-        yERF = log(1.0 - pERF*pERF);
-      }
-      float zERF = BETA + 0.5 * yERF;
-      return sqrt(sqrt(zERF*zERF - yERF * INV_ALPHA) - zERF) * sign(pERF);
-    }
-
+${ERFINV_GLSL}
     void computeRHS(sampler2D textureSource, float t, vec4 uvwqIn, vec4 uvwqLIn, vec4 uvwqRIn, vec4 uvwqTIn, vec4 uvwqBIn, vec4 uvwqLLIn, vec4 uvwqRRIn, vec4 uvwqTTIn, vec4 uvwqBBIn, out highp vec4 result) {
 
         ivec2 texSize = textureSize(textureSource,0);
@@ -273,24 +492,15 @@ export function RDShaderMain(type) {
 }
 
 // ---------------------------------------------------------------------------------------
-// MRT (multiple render target) shader variants, used only once numGroups(numSpecies)>1
-// (i.e. numSpecies>4), supporting all 8 timestepping schemes (Forward Euler, AB2, Midpoint,
-// RK4). Group 0 (species 1-4) is computed exactly as RDShaderTop/RDShaderMain/
-// RDShaderUpdateNormal/RDShaderUpdateCross/RDShaderBot already do; these MRT variants ADD
-// group 1 (species 5-8) alongside it in the same computeRHS call and fragment shader
-// invocation, writing group 0 to output 0 and group 1 to output 1 via GLSL ES 300's
-// layout(location=N) out qualifiers. None of the non-MRT functions above are modified, so
-// the numSpecies<=4 shader text/behaviour is unaffected.
+// MRT (multiple render target) shader variants, used once numGroups(numSpecies)>1 (i.e.
+// numSpecies>4). They compute group 0 (species 1-4) as the shaders above do and group 1
+// (species 5-8) alongside it, writing each group to its own output.
 //
-// Naming conventions used below (must stay in sync with main.js's Stage 5 diffusion/
-// reaction string builders, which *define* the tokens these functions *reference*):
-//   - Stencil samples for species 1-4 use the existing "uvwq"-prefixed locals; species 5-8
-//     use "uvwq2"-prefixed locals (a second full set of the same 9 stencil points).
-//   - Reaction tokens: reactionTokenOfSpecies(i) (species_config.js) - "UFUN".."QFUN" for
-//     species 1-4 (unchanged), "UFUN5".."UFUN8" for species 5-8.
-//   - Diffusion coefficient tokens: "D" + diffusionLabel(i,j) (species_config.js) - legacy
-//     letter-pairs ("Duu","Duv",...) when both i,j<4 (byte-identical to today), numeric
-//     pairs ("D5_5","D1_5",...) if either index is >=4.
+// Naming conventions, shared with main.js's diffusion and reaction string builders:
+//   - Stencil samples for species 1-4 are "uvwq"-prefixed locals; species 5-8 use
+//     "uvwq2"-prefixed locals.
+//   - Reaction tokens: reactionTokenOfSpecies(i) (species_config.js).
+//   - Diffusion coefficient tokens: "D" + diffusionLabel(i,j) (species_config.js).
 // ---------------------------------------------------------------------------------------
 
 // Ordered list of the 9 stencil-point suffixes used throughout these MRT builders (matches
@@ -374,33 +584,7 @@ function computeRHSCallMRT(tex, rhsOut, rhsOutGroup1, time = "t") {
  * @returns {string} The generated shader code.
  */
 export function RDShaderTopMRT(type) {
-  let numInputs = 0;
-  switch (type) {
-    case "FE":
-      numInputs = 2;
-      break;
-    case "AB2":
-      numInputs = 2;
-      break;
-    case "Mid1":
-      numInputs = 1;
-      break;
-    case "Mid2":
-      numInputs = 2;
-      break;
-    case "RK41":
-      numInputs = 1;
-      break;
-    case "RK42":
-      numInputs = 2;
-      break;
-    case "RK43":
-      numInputs = 3;
-      break;
-    case "RK44":
-      numInputs = 4;
-      break;
-  }
+  const numInputs = NUM_INPUTS[type] ?? 0;
   let parts = [];
   parts[0] =
     "uniform sampler2D textureSource;\n    uniform sampler2D textureSourceGroup1;";
@@ -436,20 +620,7 @@ export function RDShaderTopMRT(type) {
 
     AUXILIARY_GLSL_FUNS
 
-    const float ALPHA = 0.147;
-    const float INV_ALPHA = 1.0 / ALPHA;
-    const float BETA = 2.0 / (pi * ALPHA);
-    float erfinv(float pERF) {
-      float yERF;
-      if (pERF == -1.0) {
-        yERF = log(1.0 - (-0.99)*(-0.99));
-      } else {
-        yERF = log(1.0 - pERF*pERF);
-      }
-      float zERF = BETA + 0.5 * yERF;
-      return sqrt(sqrt(zERF*zERF - yERF * INV_ALPHA) - zERF) * sign(pERF);
-    }
-
+${ERFINV_GLSL}
     void computeRHS(sampler2D textureSource, float t,
       vec4 uvwqIn, vec4 uvwqLIn, vec4 uvwqRIn, vec4 uvwqTIn, vec4 uvwqBIn, vec4 uvwqLLIn, vec4 uvwqRRIn, vec4 uvwqTTIn, vec4 uvwqBBIn,
       vec4 uvwq2In, vec4 uvwq2LIn, vec4 uvwq2RIn, vec4 uvwq2TIn, vec4 uvwq2BIn, vec4 uvwq2LLIn, vec4 uvwq2RRIn, vec4 uvwq2TTIn, vec4 uvwq2BBIn,
@@ -717,14 +888,6 @@ export function RDShaderBotMRT() {
 }
 
 /**
- * Returns the shader code for a reaction-diffusion simulation with periodic boundary conditions.
- * @returns {string} The shader code.
- */
-export function RDShaderPeriodic() {
-  return ``;
-}
-
-/**
  * Generates shader code for specifying the values of ghost cells in the x-direction.
  * @param {string} [LR] - Determines whether to apply the condition at the left ("L"), right ("R"), or both ("LR"). If undefined, returns both.
  * @returns {string} The shader code for setting the species of ghost cells in the x-direction.
@@ -814,11 +977,13 @@ export function RDShaderRobinY(TB) {
 
 /**
  * Generates a Robin boundary condition shader for a custom domain in the x-direction.
- * @param {string} TB - Determines whether to apply the condition at the left ("L"), right ("R"), or both ("LR"). If undefined, returns both.
+ * @param {string} LR - Determines whether to apply the condition at the left ("L"), right ("R"), or both ("LR"). If undefined, returns both.
  * @param {string} fun - A function that defines the custom domain.
  * @returns {string} The generated shader code.
  */
 export function RDShaderRobinCustomDomainX(LR, fun) {
+  const funL = fun.replaceAll(/\bx\b/g, "(x-1.25*dx)").replaceAll(/\buvwq\./g, "uvwqL.");
+  const funR = fun.replaceAll(/\bx\b/g, "(x+1.25*dx)").replaceAll(/\buvwq\./g, "uvwqR.");
   const L = `
     if (float(indicatorFunL) <= 0.0 || textureCoords.x - 2.0*step_x < 0.0) {
       if (float(indicatorFunR) <= 0.0) {
@@ -828,14 +993,8 @@ export function RDShaderRobinCustomDomainX(LR, fun) {
       }
     }
     `
-    .replace(
-      /indicatorFunL/,
-      fun.replaceAll(/\bx\b/g, "(x-1.25*dx)").replaceAll(/\buvwq\./g, "uvwqL."),
-    )
-    .replace(
-      /indicatorFunR/,
-      fun.replaceAll(/\bx\b/g, "(x+1.25*dx)").replaceAll(/\buvwq\./g, "uvwqR."),
-    );
+    .replace(/indicatorFunL/, funL)
+    .replace(/indicatorFunR/, funR);
   const R = `
     if (float(indicatorFunR) <= 0.0 || textureCoords.x + 2.0*step_x > 1.0) {
       if (float(indicatorFunL) <= 0.0) {
@@ -845,14 +1004,8 @@ export function RDShaderRobinCustomDomainX(LR, fun) {
       }
     }
     `
-    .replace(
-      /indicatorFunR/,
-      fun.replaceAll(/\bx\b/g, "(x+1.25*dx)").replaceAll(/\buvwq\./g, "uvwqR."),
-    )
-    .replace(
-      /indicatorFunL/,
-      fun.replaceAll(/\bx\b/g, "(x-1.25*dx)").replaceAll(/\buvwq\./g, "uvwqL."),
-    );
+    .replace(/indicatorFunR/, funR)
+    .replace(/indicatorFunL/, funL);
   if (LR == undefined) return L + R;
   if (LR == "L") return L;
   if (LR == "R") return R;
@@ -866,6 +1019,8 @@ export function RDShaderRobinCustomDomainX(LR, fun) {
  * @returns {string} The generated shader code.
  */
 export function RDShaderRobinCustomDomainY(TB, fun) {
+  const funT = fun.replaceAll(/\by\b/g, "(y+1.25*dy)").replaceAll(/\buvwq\./g, "uvwqT.");
+  const funB = fun.replaceAll(/\by\b/g, "(y-1.25*dy)").replaceAll(/\buvwq\./g, "uvwqB.");
   const T = `
     if (float(indicatorFunT) <= 0.0 || textureCoords.y + 2.0*step_y > 1.0){
       if (float(indicatorFunB) <= 0.0) {
@@ -875,14 +1030,8 @@ export function RDShaderRobinCustomDomainY(TB, fun) {
       }
     }
     `
-    .replace(
-      /indicatorFunT/,
-      fun.replaceAll(/\by\b/g, "(y+1.25*dy)").replaceAll(/\buvwq\./g, "uvwqT."),
-    )
-    .replace(
-      /indicatorFunB/,
-      fun.replaceAll(/\by\b/g, "(y-1.25*dy)").replaceAll(/\buvwq\./g, "uvwqB."),
-    );
+    .replace(/indicatorFunT/, funT)
+    .replace(/indicatorFunB/, funB);
   const B = `
     if (float(indicatorFunB) <= 0.0 || textureCoords.y - 2.0*step_y < 0.0) {
       if (float(indicatorFunT) <= 0.0) {
@@ -892,14 +1041,8 @@ export function RDShaderRobinCustomDomainY(TB, fun) {
       }
     }
     `
-    .replace(
-      /indicatorFunB/,
-      fun.replaceAll(/\by\b/g, "(y-1.25*dy)").replaceAll(/\buvwq\./g, "uvwqB."),
-    )
-    .replace(
-      /indicatorFunT/,
-      fun.replaceAll(/\by\b/g, "(y+1.25*dy)").replaceAll(/\buvwq\./g, "uvwqT."),
-    );
+    .replace(/indicatorFunB/, funB)
+    .replace(/indicatorFunT/, funT);
   if (TB == undefined) return T + B;
   if (TB == "T") return T;
   if (TB == "B") return B;
@@ -930,18 +1073,7 @@ export function RDShaderAdvectionPreBC() {
  * @returns {string} The shader code.
  */
 export function RDShaderAdvectionPostBC() {
-  return `
-    uvwqX = (uvwqR - uvwqL) / (2.0*dx);
-    uvwqY = (uvwqT - uvwqB) / (2.0*dy);
-    uvwqXF = (uvwqR - uvwq) / dx;
-    uvwqYF = (uvwqT - uvwq) / dy;
-    uvwqXB = (uvwq - uvwqL) / dx;
-    uvwqYB = (uvwq - uvwqB) / dy;
-    uvwqXFXF = (4.0*uvwqR - 3.0*uvwq - uvwqRR) / (2.0*dx);
-    uvwqYFYF = (4.0*uvwqT - 3.0*uvwq - uvwqTT) / (2.0*dy);
-    uvwqXBXB = (3.0*uvwq - 4.0*uvwqL + uvwqLL) / (2.0*dx);
-    uvwqYBYB = (3.0*uvwq - 4.0*uvwqB + uvwqBB) / (2.0*dy);
-    `;
+  return RDShaderAdvectionPreBC().replaceAll("vec4 ", "");
 }
 
 /**
@@ -960,10 +1092,7 @@ export function RDShaderDiffusionPreBC() {
  * @returns {string} The shader code.
  */
 export function RDShaderDiffusionPostBC() {
-  return `
-    uvwqXX = (uvwqR - 2.0*uvwq + uvwqL) / (dx*dx);
-    uvwqYY = (uvwqT - 2.0*uvwq + uvwqB) / (dy*dy);
-    `;
+  return RDShaderDiffusionPreBC().replaceAll("vec4 ", "");
 }
 
 /**
@@ -1269,20 +1398,7 @@ export function RDShaderEnforceDirichletTop() {
 
     AUXILIARY_GLSL_FUNS
 
-    const float ALPHA = 0.147;
-    const float INV_ALPHA = 1.0 / ALPHA;
-    const float BETA = 2.0 / (pi * ALPHA);
-    float erfinv(float pERF) {
-      float yERF;
-      if (pERF == -1.0) {
-        yERF = log(1.0 - (-0.99)*(-0.99));
-      } else {
-        yERF = log(1.0 - pERF*pERF);
-      }
-      float zERF = BETA + 0.5 * yERF;
-      return sqrt(sqrt(zERF*zERF - yERF * INV_ALPHA) - zERF) * sign(pERF);
-    }
-
+${ERFINV_GLSL}
     void main()
     {
         ivec2 texSize = textureSize(textureSource,0);
@@ -1298,13 +1414,10 @@ export function RDShaderEnforceDirichletTop() {
     `;
 }
 
-// MRT counterpart of RDShaderEnforceDirichletTop(), used only once numGroups(numSpecies)>1
-// (Stage 11.5 of the 8-species upgrade - enforceDirichlet() was previously not MRT-aware at
-// all, so Dirichlet BCs silently had no effect on any species once numSpecies>4). Declares
-// updated/updated2 (rather than writing gl_FragColor directly, as the non-MRT version does)
-// so per-species override blocks built via selectSpeciesInShaderStr - which already knows
-// how to target updated vs updated2 based on a species' group - work unmodified; the final
-// fragColor0/fragColor1 assignment happens once, in RDShaderEnforceDirichletBotMRT() below.
+// MRT counterpart of RDShaderEnforceDirichletTop(), used once numGroups(numSpecies)>1.
+// Writes to updated/updated2 rather than gl_FragColor, so that the per-species blocks built
+// by selectSpeciesInShaderStr can target either group; RDShaderEnforceDirichletBotMRT()
+// writes them out.
 export function RDShaderEnforceDirichletTopMRT() {
   return RDShaderEnforceDirichletTop()
     .replace(
@@ -1400,20 +1513,7 @@ export function globalIntegralShader() {
 
     AUXILIARY_GLSL_FUNS
 
-    const float ALPHA = 0.147;
-    const float INV_ALPHA = 1.0 / ALPHA;
-    const float BETA = 2.0 / (pi * ALPHA);
-    float erfinv(float pERF) {
-      float yERF;
-      if (pERF == -1.0) {
-        yERF = log(1.0 - (-0.99)*(-0.99));
-      } else {
-        yERF = log(1.0 - pERF*pERF);
-      }
-      float zERF = BETA + 0.5 * yERF;
-      return sqrt(sqrt(zERF*zERF - yERF * INV_ALPHA) - zERF) * sign(pERF);
-    }
-
+${ERFINV_GLSL}
     void main()
     {
       ivec2 texSize = textureSize(textureSource,0);
@@ -1422,45 +1522,8 @@ export function globalIntegralShader() {
       float x = MINX + textureCoords.x * L_x;
       float y = MINY + textureCoords.y * L_y;
 
-      vec4 uvwq = texture2D(textureSource, textureCoords);
-      vec4 uvwqL = texture2D(textureSource, textureCoords + vec2(-step_x, 0.0));
-      vec4 uvwqR = texture2D(textureSource, textureCoords + vec2(+step_x, 0.0));
-      vec4 uvwqT = texture2D(textureSource, textureCoords + vec2(0.0, +step_y));
-      vec4 uvwqB = texture2D(textureSource, textureCoords + vec2(0.0, -step_y));
-
-      vec4 uvwqX = (uvwqR - uvwqL) / (2.0*dx);
-      vec4 uvwqY = (uvwqT - uvwqB) / (2.0*dy);
-      vec4 uvwqXF = (uvwqR - uvwq) / dx;
-      vec4 uvwqYF = (uvwqT - uvwq) / dy;
-      vec4 uvwqXB = (uvwq - uvwqL) / dx;
-      vec4 uvwqYB = (uvwq - uvwqB) / dy;
-      vec4 uvwqXX = (uvwqR - 2.0*uvwq + uvwqL) / (dx * dx);
-      vec4 uvwqYY = (uvwqT - 2.0*uvwq + uvwqB) / (dy * dy);
-
-      // At boundaries, compute gradients using one-sided differences.
-      if (textureCoords.x - step_x < 0.0) {
-        uvwqX = (uvwqR - uvwq) / dx;
-        uvwqXF = uvwqX;
-        uvwqXB = uvwqX;
-      }
-
-      if (textureCoords.x + step_x > 1.0) {
-        uvwqX = (uvwq - uvwqL) / dx;
-        uvwqXF = uvwqX;
-        uvwqXB = uvwqX;
-      }
-
-      if (textureCoords.y - step_y < 0.0) {
-        uvwqY = (uvwqT - uvwq) / dy;
-        uvwqYF = uvwqY;
-        uvwqYB = uvwqY;
-      }
-
-      if (textureCoords.y + step_y > 1.0) {
-        uvwqY = (uvwq - uvwqB) / dy;
-        uvwqYF = uvwqY;
-        uvwqYB = uvwqY;
-      }
+      // The stencil locals (see stateStencilShader in derivatives.js).
+      STATE_STENCIL
 
       float value1 = GLOBAL_INTEGRAL_FUN1;
       float value2 = GLOBAL_INTEGRAL_FUN2;
@@ -1476,60 +1539,13 @@ export function globalIntegralShader() {
     }`;
 }
 
-// MRT counterpart of globalIntegralShader(), used only once numGroups(numSpecies)>1. The
-// plan's Stage 7 text assumed no change was needed here (assuming Stage 5's substitution
-// resolving species 5-8 was sufficient) - but like computeDisplayFunShaderMid/probeShader,
-// this template only declares group-0's stencil, so a GLOBAL_INTEGRAL_FUN referencing a
-// group-1 species would compile to reference an undeclared uvwq2. Adds a second sampler +
-// group-1 5-point stencil, mirroring computeDisplayFunShaderMidMRT. Still single-output.
+// MRT counterpart of globalIntegralShader(), used once numGroups(numSpecies)>1: adds group
+// 1's sampler and stencil, so that an integrand can refer to species 5-8.
 export function globalIntegralShaderMRT() {
   return globalIntegralShader()
     .replace(
       "uniform sampler2D textureSource;",
       "uniform sampler2D textureSource;\n    uniform sampler2D textureSourceGroup1;",
     )
-    .replace(
-      "float value1 = GLOBAL_INTEGRAL_FUN1;",
-      `vec4 uvwq2 = texture2D(textureSourceGroup1, textureCoords);
-      vec4 uvwq2L = texture2D(textureSourceGroup1, textureCoords + vec2(-step_x, 0.0));
-      vec4 uvwq2R = texture2D(textureSourceGroup1, textureCoords + vec2(+step_x, 0.0));
-      vec4 uvwq2T = texture2D(textureSourceGroup1, textureCoords + vec2(0.0, +step_y));
-      vec4 uvwq2B = texture2D(textureSourceGroup1, textureCoords + vec2(0.0, -step_y));
-
-      vec4 uvwq2X = (uvwq2R - uvwq2L) / (2.0*dx);
-      vec4 uvwq2Y = (uvwq2T - uvwq2B) / (2.0*dy);
-      vec4 uvwq2XF = (uvwq2R - uvwq2) / dx;
-      vec4 uvwq2YF = (uvwq2T - uvwq2) / dy;
-      vec4 uvwq2XB = (uvwq2 - uvwq2L) / dx;
-      vec4 uvwq2YB = (uvwq2 - uvwq2B) / dy;
-      vec4 uvwq2XX = (uvwq2R - 2.0*uvwq2 + uvwq2L) / (dx * dx);
-      vec4 uvwq2YY = (uvwq2T - 2.0*uvwq2 + uvwq2B) / (dy * dy);
-
-      // At boundaries, compute gradients using one-sided differences (group 1).
-      if (textureCoords.x - step_x < 0.0) {
-        uvwq2X = (uvwq2R - uvwq2) / dx;
-        uvwq2XF = uvwq2X;
-        uvwq2XB = uvwq2X;
-      }
-
-      if (textureCoords.x + step_x > 1.0) {
-        uvwq2X = (uvwq2 - uvwq2L) / dx;
-        uvwq2XF = uvwq2X;
-        uvwq2XB = uvwq2X;
-      }
-
-      if (textureCoords.y - step_y < 0.0) {
-        uvwq2Y = (uvwq2T - uvwq2) / dy;
-        uvwq2YF = uvwq2Y;
-        uvwq2YB = uvwq2Y;
-      }
-
-      if (textureCoords.y + step_y > 1.0) {
-        uvwq2Y = (uvwq2 - uvwq2B) / dy;
-        uvwq2YF = uvwq2Y;
-        uvwq2YB = uvwq2Y;
-      }
-
-      float value1 = GLOBAL_INTEGRAL_FUN1;`,
-    );
+    .replace("STATE_STENCIL", "STATE_STENCIL\n      STATE_STENCIL_GROUP1");
 }

@@ -125,16 +125,10 @@
     }
   </script>
   <script src="/assets/js/jQuery.js"></script>
-  <script defer src="/assets/js/qrcode.min.js"></script>
   <script src="/assets/js/dark_mode.js"></script>
   <script defer type="text/javascript" src="/sim/scripts/dat.gui.min.js"></script>
 
   <script type="text/javascript">
-    window.MathJax = {
-      loader: {
-        load: ["ui/menu", "[tex]/ams"],
-      },
-    };
     window.MathJax = {
       tex: {
         macros: {
@@ -197,10 +191,9 @@
       );
     }
   </script>
-  <script src="/sim/scripts/charts.umd.min.js"></script>
+  <script defer src="/sim/scripts/charts.umd.min.js"></script>
   <script type="module" src="/sim/scripts/dat_gui_mods.js"></script>
   <script type="module" src="/sim/scripts/RD/main.js"></script>
-  <script src="/sim/scripts/fitty.min.js"></script>
   <script src="/sim/scripts/expr-eval.js"></script>
 
   <link rel="apple-touch-icon" sizes="180x180" href="/assets/favicons/apple-touch-icon.webp" />
@@ -595,6 +588,7 @@
     <div class="dataItem prevent-select" id="rateOfProgressDisplay">
       <div class="label rateOfProgressLabel">$\frac{\d t}{\d t}=$</div>
       <div class="label rateOfProgressLabel" id="rateOfProgressValue"></div>
+      <div class="label rateOfProgressLabel stepRateLabel" id="stepRateValue"></div>
     </div>
   </div>
 
