@@ -11,7 +11,7 @@
 import { containsDerivatives } from "./derivatives.js";
 import { parseNamedDefinition } from "./expressions.js";
 
-export const SPEC_VERSION = "0.1.2";
+export const SPEC_VERSION = "0.1.3";
 
 const MAX_SEED = 4294967294;
 
@@ -31,14 +31,16 @@ const FEATURE_PATTERNS = {
   images: /\bI_[ST][RGBA]?\b/,
   integral: /\bInt\s*\(/,
   nonLocal: /\w\s*\[/,
-  gridSpacing: /\bd[xyt]\b/,
+  gridSpacing: /\bd[xy]\b/,
+  timeStep: /\bdt\b/,
 };
 
 // The functions that the research codes know. The web also passes any other GLSL function through
-// to its shaders, such as clamp and smoothstep.
+// to its shaders, such as step and mix.
 const KNOWN_FUNCTIONS = new Set(
   (
     "sin cos tan asin acos atan exp log sqrt sinh cosh tanh abs sign floor ceil min max mod " +
+    "clamp smoothstep " +
     "H ind Bump Gauss Int " +
     "I_S I_SR I_SG I_SB I_SA I_T I_TR I_TG I_TB I_TA"
   ).split(" "),
@@ -327,7 +329,9 @@ function findFeatures(spec, names) {
     (text) => pattern.test(text),
   ]);
   const oneSided = new RegExp(`\\b(${species})_[xy][fb]\\b`);
+  const secondOrder = new RegExp(`\\b(${species})_[xy][fb]2\\b`);
   tests.push(["oneSidedDerivative", (text) => oneSided.test(text)]);
+  tests.push(["secondOrderOneSidedDerivative", (text) => secondOrder.test(text)]);
 
   const features = [];
   for (const [name, test] of tests) {
@@ -335,17 +339,12 @@ function findFeatures(spec, names) {
     if (uses.some(({ initial }) => !initial)) features.push(name);
     else if (uses.length) features.push(name + "InInitialCondition");
   }
-  // What the spec doesn't define, listed so that codes refuse it by name.
-  const secondOrder = new RegExp(`\\b(${species})_[xy][fb]2\\b`);
-  const undefinedTests = {
-    secondOrderOneSidedDerivative: (text) => secondOrder.test(text),
-    // Derivatives of whole expressions, such as (D*u_x)_x, and those such as u_xy.
-    expressionDerivative: (text) => containsDerivatives(text, { species: names }),
-    webFunctions: (text) => unknownFunctions(text).length > 0,
-  };
-  for (const [name, test] of Object.entries(undefinedTests)) {
-    if (all.some(({ text }) => test(text))) features.push(name);
+  // Derivatives of whole expressions, such as (D*u_x)_x, and those such as u_xy.
+  if (all.some(({ text }) => containsDerivatives(text, { species: names }))) {
+    features.push("expressionDerivative");
   }
+  // The spec doesn't define these, but listing them lets codes refuse them by name.
+  if (all.some(({ text }) => unknownFunctions(text).length)) features.push("webFunctions");
   const types = spec.species.flatMap((s) =>
     Object.values(s.boundaryConditions).map(({ type }) => type),
   );
@@ -376,23 +375,10 @@ function findWarnings(options, spec, wholeSteps) {
   if (options.initialState) {
     warnings.push("The initial state is loaded from a file, which is not exported.");
   }
-  if (expressionsOf(spec).some(({ text }) => /\bdt\b/.test(text))) {
-    warnings.push("Uses the timestep dt, which the research spec does not define.");
-  }
-  if (spec.features.includes("secondOrderOneSidedDerivative")) {
-    warnings.push(
-      "Uses second-order one-sided derivatives (such as u_xf2), which the research spec does not define.",
-    );
-  }
   const functions = expressionsOf(spec).flatMap(({ text }) => unknownFunctions(text));
   if (functions.length) {
     warnings.push(
       `Uses functions that the research codes do not know: ${[...new Set(functions)].join(", ")}.`,
-    );
-  }
-  if (spec.features.includes("expressionDerivative")) {
-    warnings.push(
-      "Uses derivatives of expressions, such as (u^2)_x or u_xy, which the research codes do not yet support.",
     );
   }
   return warnings;

@@ -186,16 +186,18 @@ test("features, and whether they're only in initial conditions", () => {
   assert.deepEqual(features({ initialState: "./state" }), ["initialStateFile"]);
 });
 
-test("what the spec doesn't define is listed, so that codes refuse it by name", () => {
+test("features: derivatives, the time step, and functions that the spec doesn't define", () => {
   const features = (reactionStr_1) => convert({ reactionStr_1 }).features;
   assert.deepEqual(features("(u^2)_x"), ["expressionDerivative"]);
   assert.deepEqual(features("u_xy"), ["expressionDerivative"]);
   assert.deepEqual(features("u_xf2"), ["secondOrderOneSidedDerivative"]);
-  assert.deepEqual(features("clamp(u, 0, 1)"), ["webFunctions"]);
+  assert.deepEqual(features("clamp(u, 0, 1) + smoothstep(0, 1, u)"), []);
+  assert.deepEqual(features("step(u, 1)"), ["webFunctions"]);
+  assert.deepEqual(features("u/dt + dx"), ["gridSpacing", "timeStep"]);
   assert.deepEqual(features("u_x + v_yy + H(u)*(1 - v) + max(floor(u), tanh (v))"), []);
   assert.match(
-    convert({ reactionStr_1: "clamp(u,0,1) + clamp(v,0,1)" })._warnings[0],
-    /do not know: clamp\.$/,
+    convert({ reactionStr_1: "step(u,1) + step(v,1)" })._warnings[0],
+    /do not know: step\.$/,
   );
 });
 
@@ -225,7 +227,6 @@ test("warnings: only about what the spec can't describe", () => {
     convert({ initCond_1: "RAND", reactionStr_1: "I_S*dx", domainViaIndicatorFun: true })._warnings,
     [],
   );
-  assert.match(convert({ reactionStr_1: "u/dt" })._warnings[0], /timestep dt/);
   assert.match(convert({ initialState: "./state" })._warnings[0], /initial state/);
   assert.match(convert({ automataMode: true })._warnings[0], /Cellular automata/);
 });
