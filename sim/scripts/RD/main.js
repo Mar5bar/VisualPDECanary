@@ -6979,10 +6979,7 @@ async function VisualPDE(url) {
       /\buvwq(2?)([XY])([FB])\2\3\.([rgba])\b/g,
       (_, group, direction, kind, channel) => {
         const name = listOfSpecies[(group ? 4 : 0) + "rgba".indexOf(channel)];
-        return expandDerivatives(
-          `(${name})_${direction.toLowerCase()}${kind.toLowerCase()}2`,
-          { species: listOfSpecies },
-        );
+        return parseShaderString(`(${name})_${direction.toLowerCase()}${kind.toLowerCase()}2`);
       },
     );
     const twoD = options.dimension > 1;

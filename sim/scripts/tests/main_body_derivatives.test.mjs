@@ -186,6 +186,18 @@ test("second-order one-sided differences respect the boundary conditions", () =>
   }
 });
 
+test("second-order one-sided differences only use floats, as GLSL can't mix them with integers", () => {
+  // Running the GLSL as JavaScript, as the tests above do, can't tell the difference.
+  setup({ numSpecies: 8, boundaryConditions_1: "neumann", boundaryConditions_6: "dirichlet" });
+  for (const name of ["u", "u6"]) {
+    for (const suffix of ["xf2", "xb2", "yf2", "yb2"]) {
+      const reaction = `float UFUN = ${m.parseShaderString(`${name}_${suffix}`)};`;
+      const { shader } = m.simReactionStencil(reaction);
+      assert.doesNotMatch(shader, /(?<![\w.])\d+(?![\w.])/, `${name}_${suffix}`);
+    }
+  }
+});
+
 test("on a Dirichlet side, second-order one-sided differences agree with first-order ones", () => {
   // The equations of other species can read them there.
   const [N, h] = [7, 0.1];
