@@ -2074,7 +2074,7 @@ async function VisualPDE(url) {
       throwError(
         "Your device does not support a discretisation this fine with WebGPU (at most " +
           maxGpuNodes +
-          " points). Please increase the space step, reduce the domain size, or switch to WebGL in the Developer tools.",
+          " points). Please increase the space step, reduce the domain size, or switch off WebGPU in the Timestepping menu.",
       );
     }
     // Update these values in the uniforms.
@@ -2781,6 +2781,34 @@ async function VisualPDE(url) {
       "Toggle performance mode, which lowers display quality to boost simulation speed",
     );
 
+    // Which GPU API runs the simulation. Changing it reloads the page, keeping the simulation.
+    // Shown on if WebGPU is running, whether the URL or the stored choice asked for it.
+    // Not offered when embedded, where WebGL is always used (see shouldTryWebGPU).
+    if (!inIframe()) {
+      localOpts.webgpu = !!gpuBackend || storedBackendChoice() != "webgl";
+      const fallbackReason = webGPUFailureReason();
+      addToggle(
+        timeButtonList,
+        "webgpu",
+        '<i class="fa-regular fa-microchip"></i> WebGPU',
+        function () {
+          storeBackendChoice(localOpts.webgpu ? "webgpu" : "webgl");
+          reloadPreservingSimulation();
+        },
+        undefined,
+        gpuBackend
+          ? "Running on WebGPU. Turn off to use WebGL (reloads the page)."
+          : "Running on WebGL" +
+              (localOpts.webgpu && fallbackReason
+                ? " (" + fallbackReason + ")"
+                : "") +
+              ". Turn on to use WebGPU where available (reloads the page).",
+        undefined,
+        undefined,
+        localOpts,
+      );
+    }
+
     controllers["autoPauseAt"] = root
       .add(options, "autoPauseAt")
       .name("Pause at $t=$")
@@ -3351,31 +3379,6 @@ async function VisualPDE(url) {
       },
       "interpController",
       "Show performance statistics",
-    );
-
-    // Which GPU API runs the simulation. Changing it reloads the page, keeping the simulation.
-    // Shown on if WebGPU is running, whether the URL or the stored choice asked for it.
-    localOpts.webgpu = !!gpuBackend || storedBackendChoice() != "webgl";
-    const fallbackReason = webGPUFailureReason();
-    addToggle(
-      devButtons,
-      "webgpu",
-      '<i class="fa-regular fa-microchip"></i> WebGPU',
-      function () {
-        storeBackendChoice(localOpts.webgpu ? "webgpu" : "webgl");
-        reloadPreservingSimulation();
-      },
-      undefined,
-      gpuBackend
-        ? "Running on WebGPU. Turn off to use WebGL (reloads the page)."
-        : "Running on WebGL" +
-            (localOpts.webgpu && fallbackReason
-              ? " (" + fallbackReason + ")"
-              : "") +
-            ". Turn on to use WebGPU where available (reloads the page).",
-      undefined,
-      undefined,
-      localOpts,
     );
 
     addToggle(
@@ -4745,7 +4748,7 @@ async function VisualPDE(url) {
     throwError(
       "WebGPU couldn't build the " +
         what +
-        ". Please check for syntax errors, or switch to WebGL in the Developer tools.",
+        ". Please check for syntax errors, or switch off WebGPU in the Timestepping menu.",
     );
   }
 

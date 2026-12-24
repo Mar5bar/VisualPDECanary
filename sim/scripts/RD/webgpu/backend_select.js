@@ -5,8 +5,8 @@
 // The choice is "webgl", "webgpu" or "auto" (WebGPU if it's available). It comes from, in
 // order of precedence: a request to use WebGL for one page load (made when a simulation
 // uses something WebGPU doesn't support yet), a ?backend= URL parameter (for testing; never
-// written into share links), this session's fallback flag (set if WebGPU failed, so a reload
-// doesn't retry it), and the Developer tools setting stored in localStorage.
+// written into share links), being embedded in another page (which means WebGL), this session's fallback flag (set if WebGPU failed, so a reload
+// doesn't retry it), and the WebGPU toggle's setting stored in localStorage.
 
 export const BACKEND_STORAGE_KEY = "backend";
 const FALLBACK_SESSION_KEY = "backendFallback";
@@ -76,6 +76,9 @@ export function shouldTryWebGPU(params) {
   const fromURL = params.get("backend");
   if (fromURL == "webgl") return false;
   if (fromURL == "webgpu" || fromURL == "auto") return true;
+  // Embedded simulations otherwise use WebGL, which loads more smoothly within a page, whatever
+  // the visitor has chosen for the simulator itself.
+  if (window.self !== window.top) return false;
   if (webGPUFailureReason()) return false;
   return storedBackendChoice() != "webgl";
 }

@@ -242,7 +242,7 @@ for (const backend of BACKENDS) {
     const page = await open(backend, {
       hash: linkTo(lineOptions({ overlayLineStyle: "dashed" })),
     });
-    // As the WebGPU toggle in the Developer tools does.
+    // As the WebGPU toggle does.
     await Promise.all([
       page.waitForEvent("load"),
       page.evaluate(() =>

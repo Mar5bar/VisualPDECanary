@@ -448,6 +448,9 @@ VisualPDE allows you to interact directly with simulations via a brush by simply
 - #### Performance mode <a class="anchor" id='performance-mode'>
   Reduces the quality of the display in order to boost simulation performance. Different simulations and devices will benefit differently from this setting. On average, we see an increase of around 6fps on a Mac Mini M1 on the 'BenchmarkingFast' preset in 4K resolution. On WebGPU, performance mode also always takes the number of [timesteps per frame](#steps-frame) you set, even if the display then stutters, rather than taking fewer to keep it smooth.
 
+- #### WebGPU <a class="anchor" id='webgpu'>
+  Run the simulation using the newer [WebGPU](https://en.wikipedia.org/wiki/WebGPU) instead of [WebGL](https://en.wikipedia.org/wiki/WebGL), which can be faster on devices that support it. This is off by default. Both give the same results, up to tiny differences in rounding, though simulations can take a little longer to appear with WebGPU. Toggling reloads the page, keeping your simulation, and your choice is remembered on this device. If WebGPU isn't available, VisualPDE uses WebGL. Simulations embedded in other pages always use WebGL.
+
 ### Images <a class="anchor" id='images'>
 
 - #### $I_S$, $I_T$
@@ -529,8 +532,6 @@ VisualPDE supports checkpoints, which allow you to save the state of a simulatio
     ***Show stats*** will toggle the display of performance statistics in the lower left corner of the display: the frame rate, the rate at which simulated time passes ($\frac{\d t}{\d t}$), and the number of timesteps taken per second, which says how hard your device is working whatever the timestep. We use this to benchmark performance impacts of new features and optimisations.
 
     ***Antialias*** will toggle the use of antialiasing when displaying the simulation. Antialiasing in VisualPDE smooths out the jagged edges of displayed vector fields, though always causes a slight device-dependent performance loss. This is off by default for mobile devices, but can be overridden. Toggle requires a page reload.
-
-    ***WebGPU*** will switch the simulation between [WebGL](https://en.wikipedia.org/wiki/WebGL) and the newer [WebGPU](https://en.wikipedia.org/wiki/WebGPU), which can run simulations faster on devices that support it. Both give the same results, up to tiny differences in rounding. Toggling reloads the page, keeping your simulation. If WebGPU isn't available on your device, VisualPDE uses WebGL.
 
     ***Mixed strings*** will toggle the visibility of verbose strings associated with mixed boundary conditions. These are off by default, but can be useful for advanced cases such as simultaneously imposing Dirichlet and Neumann conditions.
 
