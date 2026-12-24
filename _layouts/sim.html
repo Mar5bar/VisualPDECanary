@@ -214,6 +214,23 @@
 <div id="simulation">
   <!-- The canvas for drawing on -->
   <canvas id="simCanvas"></canvas>
+  <script type="text/javascript">
+    // Pages embedding a simulation often show it on its load event. WebGL has drawn by then, but
+    // WebGPU is set up asynchronously, so hold the event back until the first frame, by way of an
+    // empty frame that's left loading until main.js calls releaseLoadEvent (or for 5s at most).
+    if (window.self !== window.top) {
+      const holder = document.createElement("iframe");
+      holder.style.display = "none";
+      document.body.append(holder);
+      window.releaseLoadEvent = () => {
+        window.releaseLoadEvent = null;
+        holder.contentDocument?.close();
+        holder.remove();
+      };
+      holder.contentDocument?.open();
+      setTimeout(() => window.releaseLoadEvent?.(), 5000);
+    }
+  </script>
 
   <!-- Welcome message -->
     <div class="message big-popup" id="welcome">

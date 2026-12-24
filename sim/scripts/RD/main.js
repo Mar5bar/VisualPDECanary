@@ -255,6 +255,8 @@ async function VisualPDE(url) {
     gpuLineReady = false,
     gpuArrowsReady = false,
     gpuFirstFrameTimer = null,
+    // Whether announceFirstFrame has been called.
+    firstFrameAnnounced = false,
     // The size, in pixels, at which WebGPU draws (see setDefaultRenderSize).
     gpuRenderSize = new THREE.Vector2(1, 1),
     // Every error raised since the test hooks last loaded something (see initTestHooks).
@@ -1327,6 +1329,8 @@ async function VisualPDE(url) {
   // Begin the simulation.
   isLoading = false;
   resetSim();
+  // WebGL has drawn by now, whereas WebGPU says when it has (see renderWebGPU).
+  if (!gpuBackend) announceFirstFrame();
   animate();
   // The test hooks aren't installed on a page that's about to reload, so that tests wait for
   // the reloaded page instead.
@@ -5647,6 +5651,7 @@ async function VisualPDE(url) {
       return;
     }
     gpuHasDrawn = true;
+    announceFirstFrame();
     gpuDisplay.draw({
       simValues,
       displayValues: {
@@ -5723,6 +5728,24 @@ async function VisualPDE(url) {
       renderIfNotRunning();
     }, 500);
     return true;
+  }
+
+  /**
+   * Called when the simulation is first drawn, to let the page's load event fire if it's been
+   * held back until then (see sim.html).
+   */
+  function announceFirstFrame() {
+    if (firstFrameAnnounced) return;
+    firstFrameAnnounced = true;
+    const release = () => window.releaseLoadEvent?.();
+    if (!gpuBackend) {
+      release();
+      return;
+    }
+    // WebGPU's frame reaches the screen with the next animation frame, which may not come
+    // while an embedding page is hiding this one.
+    requestAnimationFrame(() => requestAnimationFrame(release));
+    setTimeout(release, 200);
   }
 
   // Downloads what's drawn on the canvas as a PNG.
