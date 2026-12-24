@@ -111,8 +111,9 @@ test("Open in hub sends the simulation to the hub, and remembers its port", asyn
 
   let downloads = 0;
   page.on("download", () => downloads++);
-  await page.waitForTimeout(8500);
+  await page.waitForTimeout(3000);
   assert.equal(downloads, 0, "the hub took the simulation, so it shouldn't be downloaded");
+  assert.match(tab.url(), /import\.html$/);
 
   await openPopup("?preset=GrayScott&research");
   const [again] = await Promise.all([
@@ -122,24 +123,23 @@ test("Open in hub sends the simulation to the hub, and remembers its port", asyn
   await again.waitForFunction(() => window.received);
 });
 
-test("without a hub, the simulation is downloaded once, with the reason", async () => {
+test("without a hub, its tab says how to open one, and can then try again", async () => {
+  let running = false;
   // Port 1 is never a hub.
+  await page
+    .context()
+    .route("http://127.0.0.1:1/**", (route) =>
+      running ? route.fulfill({ contentType: "text/html", body: IMPORT_PAGE }) : route.abort(),
+    );
   await openPopup("?preset=GrayScott&research&hubPort=1");
-  await page.context().route("http://127.0.0.1:1/**", (route) => route.abort());
-  const messages = [];
-  page.on("dialog", (dialog) => {
-    messages.push(dialog.message());
-    dialog.accept();
-  });
-  let downloads = 0;
-  page.on("download", () => downloads++);
-  // The second click cancels the first attempt.
-  await page.locator("#openInHubButton").click();
-  await page.locator("#research").click();
-  await page.locator("#openInHubButton").click();
-  await page.waitForEvent("download", { timeout: 12000 });
-  await page.waitForTimeout(1000);
-  assert.equal(downloads, 1);
-  assert.equal(messages.length, 1);
-  assert.match(messages[0], /couldn't reach .* port 1\..*downloaded/);
+  const [tab] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.locator("#openInHubButton").click(),
+  ]);
+  // waitForURL would fail at the refused connection, which comes first.
+  await page.waitForTimeout(3500);
+  assert.match(tab.url(), /\/research-hub\/$/);
+  running = true;
+  await tab.locator("#retry").click();
+  await tab.waitForFunction(() => window.received);
 });
