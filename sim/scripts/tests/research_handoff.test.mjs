@@ -109,6 +109,14 @@ test("openInHub: opens the import page if a tab with the hub's name doesn't answ
   assert.equal(tab.location, IMPORT_PAGE);
 });
 
+test("openInHub: leaves the tab alone once the hub has answered, however slow it is", () => {
+  openInHub(SPEC, 9000, () => {});
+  const [tab] = tabs;
+  say("visualpdeResearchReady", tab);
+  mock.timers.tick(60000);
+  assert.equal(tab.location, IMPORT_PAGE);
+});
+
 test("openInHub: says how to open the hub if it doesn't answer, and tries again when asked", () => {
   openInHub(SPEC, 9000, () => {});
   const [tab] = tabs;

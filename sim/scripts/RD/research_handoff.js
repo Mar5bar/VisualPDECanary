@@ -68,6 +68,7 @@ export function openInHub(spec, port, onBlocked) {
     }
     if (event.origin !== origin) return;
     if (event.data?.type === "visualpdeResearchReady") {
+      clearTimeout(timer);
       tab.postMessage({ type: "visualpdeResearchSpec", spec }, origin);
     } else if (event.data?.type === "visualpdeResearchReceived") {
       stop();

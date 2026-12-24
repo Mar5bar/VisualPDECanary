@@ -12,7 +12,11 @@ import { launchAt, collectErrors } from "./gui-helpers.mjs";
 
 const IMPORT_PAGE = `<script>
   addEventListener("message", ({ source, origin, data }) => {
-    if (source !== opener || data?.type !== "visualpdeResearchSpec") return;
+    if (source !== opener) return;
+    if (data?.type === "visualpdeResearchOffer") {
+      source.postMessage({ type: "visualpdeResearchReady" }, origin);
+    }
+    if (data?.type !== "visualpdeResearchSpec") return;
     window.received = data.spec;
     source.postMessage({ type: "visualpdeResearchReceived" }, origin);
   });
@@ -115,12 +119,13 @@ test("Open in hub sends the simulation to the hub, and remembers its port", asyn
   assert.equal(downloads, 0, "the hub took the simulation, so it shouldn't be downloaded");
   assert.match(tab.url(), /import\.html$/);
 
-  await openPopup("?preset=GrayScott&research");
-  const [again] = await Promise.all([
-    page.waitForEvent("popup"),
-    page.locator("#openInHubButton").click(),
-  ]);
-  await again.waitForFunction(() => window.received);
+  // The same tab takes the next simulation.
+  await tab.evaluate(() => (window.received = null));
+  await openPopup("?preset=heatEquation&research");
+  await page.locator("#openInHubButton").click();
+  await tab.waitForFunction(() => window.received);
+  assert.equal((await tab.evaluate(() => window.received)).species.length, 1);
+  assert.equal(page.context().pages().length, 2);
 });
 
 test("without a hub, its tab says how to open one, and can then try again", async () => {
