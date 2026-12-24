@@ -37,6 +37,18 @@ const CHECKPOINT_FORMAT = "rgba32float";
 // simulation whose timestepping or Dirichlet conditions failed to build doesn't run, as on
 // WebGL. (Initial conditions that failed to build only stop it being reset; see canClear.)
 const SIMULATION_BUILDS = ["simulation", "enforce"];
+// The builds needed to set a simulation to its initial conditions and draw it. The timestepping
+// ones, the slowest, aren't among them, so a simulation is shown before it can run.
+const FIRST_FRAME_BUILDS = [
+  "clear",
+  "post",
+  "display",
+  "integrands",
+  "probePoint",
+  "probeField",
+];
+// Builds that start only once the others in their batch are done, so as not to hold them up.
+const LATER_BUILDS = ["draw"];
 // The passes (of SCHEME_STAGES) that each timestepping scheme takes. Only the current scheme's
 // are built, as each adds to the time before a freshly loaded simulation can start.
 const STAGES_OF_SCHEME = {
@@ -123,7 +135,8 @@ export class WebGPUBackend {
     this.failedBuilds = new Set();
     // The kinds whose latest build hasn't finished.
     this.building = new Set();
-    // Called after a batch of builds has installed something (e.g. to draw with it).
+    // Called after a batch of builds has installed something (e.g. to draw with it), and as
+    // soon as those needed to draw have finished.
     this.onInstalled = null;
     // Resources to destroy once the work recorded so far is submitted (see release).
     this.releases = [];
@@ -549,27 +562,30 @@ export class WebGPUBackend {
       this.requests = {};
       let installed = false;
       try {
-        await Promise.all(
-          Object.entries(requests).map(
-            async ([kind, { generation, build, discard }]) => {
-              try {
-                const install = await build();
-                if (this.generations[kind] != generation) return;
-                this.building.delete(kind);
-                this.failedBuilds.delete(kind);
-                install();
-                installed = true;
-              } catch (error) {
-                if (this.generations[kind] != generation) return;
-                this.building.delete(kind);
-                this.failedBuilds.add(kind);
-                this.settle();
-                discard?.();
-                this.onBuildError?.(kind, error);
-              }
-            },
-          ),
-        );
+        const run = async ([kind, { generation, build, discard }]) => {
+          try {
+            const install = await build();
+            if (this.generations[kind] != generation) return;
+            this.building.delete(kind);
+            this.failedBuilds.delete(kind);
+            install();
+            installed = true;
+          } catch (error) {
+            if (this.generations[kind] != generation) return;
+            this.building.delete(kind);
+            this.failedBuilds.add(kind);
+            this.settle();
+            discard?.();
+            this.onBuildError?.(kind, error);
+          }
+          // Without waiting for the rest of the batch, as the first frame can be drawn.
+          if (FIRST_FRAME_BUILDS.includes(kind) && this.canDrawFirstFrame())
+            this.onInstalled?.();
+        };
+        const isLater = ([kind]) => LATER_BUILDS.includes(kind);
+        const all = Object.entries(requests);
+        await Promise.all(all.filter((entry) => !isLater(entry)).map(run));
+        await Promise.all(all.filter(isLater).map(run));
       } finally {
         this.compiling--;
         if (!this.eager && this.compiling == 0) this.earlyKernels.clear();
@@ -581,10 +597,16 @@ export class WebGPUBackend {
     batch.then(done, done);
   }
 
+  /** Whether none of the pipelines needed to reset and draw a simulation are being built. */
+  canDrawFirstFrame() {
+    return !FIRST_FRAME_BUILDS.some((kind) => this.building.has(kind));
+  }
+
   /** Whether every pipeline needed to run a simulation is built and none are being rebuilt. */
   isReady() {
     return (
-      this.compiling == 0 &&
+      this.canDrawFirstFrame() &&
+      !SIMULATION_BUILDS.some((kind) => this.building.has(kind)) &&
       !SIMULATION_BUILDS.some((kind) => this.failedBuilds.has(kind)) &&
       this.slots.length > 0 &&
       STAGES_OF_SCHEME[this.scheme].every((type) =>
@@ -594,12 +616,12 @@ export class WebGPUBackend {
   }
 
   /**
-   * Whether the state can be set to the initial conditions: no pipelines are being built and
-   * the initial-condition one is (whether or not the timestepping ones built).
+   * Whether the state can be set to the initial conditions: that pipeline is built, and those
+   * that will draw the result aren't being built (whether or not the timestepping ones are).
    */
   canClear() {
     return (
-      this.compiling == 0 &&
+      this.canDrawFirstFrame() &&
       this.slots.length > 0 &&
       !this.failedBuilds.has("clear") &&
       this.fitsState(this.pipelines.clear)

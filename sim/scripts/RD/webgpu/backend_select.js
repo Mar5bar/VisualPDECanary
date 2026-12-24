@@ -91,9 +91,12 @@ export function shouldTryWebGPU(params) {
  */
 export async function createWebGPUDevice({ minimalLimits = false } = {}) {
   if (!navigator.gpu) throw new Error("This browser doesn't support WebGPU.");
-  const adapter = await navigator.gpu.requestAdapter({
-    powerPreference: "high-performance",
-  });
+  // Usually requested already, while the scripts loaded (see sim.html).
+  const adapter =
+    (await window.earlyGPUAdapter?.catch(() => null)) ??
+    (await navigator.gpu.requestAdapter({
+      powerPreference: "high-performance",
+    }));
   if (!adapter) throw new Error("No WebGPU adapter is available.");
   const STORAGE_BUFFERS_NEEDED = 6;
   if (adapter.limits.maxStorageBuffersPerShaderStage < STORAGE_BUFFERS_NEEDED) {

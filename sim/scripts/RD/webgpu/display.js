@@ -147,7 +147,35 @@ export class WebGPUDisplay {
     this.buildLinesAndMeshes();
   }
 
+  // Defines pipelines[name], which only some simulations use, to be built when first used.
+  buildWhenUsed(name, build) {
+    Object.defineProperty(this.pipelines, name, {
+      configurable: true,
+      get: () => {
+        const value = build();
+        Object.defineProperty(this.pipelines, name, { value });
+        return value;
+      },
+    });
+  }
+
   buildLinesAndMeshes() {
+    const device = this.device;
+    this.buildWhenUsed("line", () => this.buildLinePipeline());
+    this.lineQuad = [
+      uploadBuffer(device, LINE_QUAD_POSITIONS, GPUBufferUsage.VERTEX),
+      uploadBuffer(device, LINE_QUAD_UVS, GPUBufferUsage.VERTEX),
+      uploadBuffer(device, LINE_QUAD_INDICES, GPUBufferUsage.INDEX),
+    ];
+    // Per line drawn in a frame, its uniforms and instance buffers, reused across frames.
+    this.lineResources = [];
+    this.buildWhenUsed("mesh", () => this.buildMeshPipeline());
+    // Uploaded geometries, by the three.js BufferGeometry they came from.
+    this.meshGeometries = new WeakMap();
+    this.meshResources = [];
+  }
+
+  buildLinePipeline() {
     const device = this.device;
     const module = device.createShaderModule({
       label: "line",
@@ -158,7 +186,7 @@ export class WebGPUDisplay {
       offset,
       format: "float32x3",
     });
-    this.pipelines.line = device.createRenderPipeline({
+    return device.createRenderPipeline({
       label: "line",
       layout: "auto",
       vertex: {
@@ -196,19 +224,15 @@ export class WebGPUDisplay {
       depthStencil: DEPTH,
       multisample: { count: this.sampleCount },
     });
-    this.lineQuad = [
-      uploadBuffer(device, LINE_QUAD_POSITIONS, GPUBufferUsage.VERTEX),
-      uploadBuffer(device, LINE_QUAD_UVS, GPUBufferUsage.VERTEX),
-      uploadBuffer(device, LINE_QUAD_INDICES, GPUBufferUsage.INDEX),
-    ];
-    // Per line drawn in a frame, its uniforms and instance buffers, reused across frames.
-    this.lineResources = [];
+  }
 
+  buildMeshPipeline() {
+    const device = this.device;
     const meshModule = device.createShaderModule({
       label: "mesh",
       code: MESH_SHADER,
     });
-    this.pipelines.mesh = device.createRenderPipeline({
+    return device.createRenderPipeline({
       label: "mesh",
       layout: "auto",
       vertex: {
@@ -236,9 +260,6 @@ export class WebGPUDisplay {
       depthStencil: DEPTH,
       multisample: { count: this.sampleCount },
     });
-    // Uploaded geometries, by the three.js BufferGeometry they came from.
-    this.meshGeometries = new WeakMap();
-    this.meshResources = [];
   }
 
   // Uploads a three.js BufferGeometry's positions and indices, once.
@@ -380,21 +401,41 @@ export class WebGPUDisplay {
     });
   }
 
+  // The reductions' descriptor, from their code.
+  reduction(code) {
+    return {
+      layout: "auto",
+      compute: {
+        module: this.device.createShaderModule({ code }),
+        entryPoint: "main",
+      },
+    };
+  }
+
   buildReductions() {
-    const build = (code) =>
-      this.device.createComputePipeline({
-        layout: "auto",
-        compute: {
-          module: this.device.createShaderModule({ code }),
-          entryPoint: "main",
-        },
-      });
-    this.pipelines.minMaxFirst = build(minMaxShader(true));
-    this.pipelines.minMaxSecond = build(minMaxShader(false));
-    this.pipelines.sum = build(sumShader(true, false));
-    this.pipelines.sumMasked = build(sumShader(true, true));
-    this.pipelines.sumSecond = build(sumShader(false, false));
+    for (const [name, ...args] of [
+      ["sum", true, false],
+      ["sumMasked", true, true],
+      ["sumSecond", false, false],
+    ])
+      this.buildWhenUsed(name, () =>
+        this.device.createComputePipeline(this.reduction(sumShader(...args))),
+      );
     this.fieldBuffer = null;
+  }
+
+  // Builds the search for the minimum and maximum, asynchronously as it's first made while a
+  // simulation is running (to check for NaNs).
+  async buildMinMax() {
+    const [first, second] = await Promise.all(
+      [true, false].map((isFirst) =>
+        this.device.createComputePipelineAsync(
+          this.reduction(minMaxShader(isFirst)),
+        ),
+      ),
+    );
+    this.pipelines.minMaxFirst = first;
+    this.pipelines.minMaxSecond = second;
   }
 
   // Requests a build of a field shader pipeline (see fieldShader), named kind, from the WGSL
@@ -430,13 +471,18 @@ export class WebGPUDisplay {
   }
 
   /**
-   * Builds the probe's pipelines from the WebGL probe shader's body: one evaluating it at
-   * the probe's position, for point probes, and one at every node, for integral probes.
+   * Builds the probe's pipeline from the WebGL probe shader's body: evaluating it at the
+   * probe's position, for point probes, or at every node, for integral probes. The other
+   * kind's is dropped, as it's of an earlier probe.
    */
-  setProbe(parts) {
+  setProbe(parts, isPoint) {
     const sized = this.sized(parts);
-    this.buildField("probePoint", () => fieldShader(sized, PROBE_VALUES, true));
-    this.buildField("probeField", () => fieldShader(sized, PROBE_VALUES));
+    const [kind, other] = isPoint
+      ? ["probePoint", "probeField"]
+      : ["probeField", "probePoint"];
+    this.buildField(kind, () => fieldShader(sized, PROBE_VALUES, isPoint));
+    const drop = () => delete this.pipelines[other];
+    this.backend.requestBuild(other, async () => drop, drop);
   }
 
   /** Builds the domain integrals' integrand pipeline from the WebGL shader's body. */
@@ -492,35 +538,41 @@ export class WebGPUDisplay {
           depthStencil: DEPTH,
           multisample: { count: this.sampleCount },
         });
-        // The same mesh, outputting texture coordinates into a 1x1 target, for picking.
-        const pick = await this.device.createRenderPipelineAsync({
-          label: "pick",
-          layout: this.device.createPipelineLayout({
-            bindGroupLayouts: [this.displayLayout],
-          }),
-          vertex: {
-            module,
-            entryPoint: "vertexMain",
-            buffers: [POSITIONS, UVS],
-          },
-          fragment: {
-            module,
-            entryPoint: "pickMain",
-            targets: [{ format: "rgba32float" }],
-          },
-          primitive: TRIANGLES,
-          depthStencil: DEPTH,
-        });
         return () => {
           this.pipelines.display = pipeline;
-          this.pipelines.pick = pick;
+          this.displayModule = module;
+          this.pickPipeline = null;
         };
       },
       () => {
         delete this.pipelines.display;
-        delete this.pipelines.pick;
+        this.displayModule = this.pickPipeline = null;
       },
     );
+  }
+
+  // The display's pipeline for picking, built when first used, as only surface plots need it: it
+  // draws the same mesh, outputting texture coordinates into a 1x1 target.
+  buildPick() {
+    const module = this.displayModule;
+    return this.device.createRenderPipelineAsync({
+      label: "pick",
+      layout: this.device.createPipelineLayout({
+        bindGroupLayouts: [this.displayLayout],
+      }),
+      vertex: {
+        module,
+        entryPoint: "vertexMain",
+        buffers: [POSITIONS, UVS],
+      },
+      fragment: {
+        module,
+        entryPoint: "pickMain",
+        targets: [{ format: "rgba32float" }],
+      },
+      primitive: TRIANGLES,
+      depthStencil: DEPTH,
+    });
   }
 
   /**
@@ -1043,7 +1095,9 @@ export class WebGPUDisplay {
    * @returns {Promise<number[]|null>}
    */
   async pick(projection, modelView, heightMode) {
-    if (!this.pipelines.pick || !this.geometry || !this.postBuffer) return null;
+    if (!this.displayModule) return null;
+    const pipeline = await (this.pickPipeline ??= this.buildPick());
+    if (!this.geometry || !this.postBuffer) return null;
     const device = this.device;
     const target = device.createTexture({
       size: [1, 1],
@@ -1083,7 +1137,7 @@ export class WebGPUDisplay {
         depthStoreOp: "discard",
       },
     });
-    pass.setPipeline(this.pipelines.pick);
+    pass.setPipeline(pipeline);
     pass.setBindGroup(0, this.displayBindGroup(camera));
     pass.setVertexBuffer(0, this.geometry.buffers[0]);
     pass.setVertexBuffer(1, this.geometry.buffers[1]);
@@ -1140,6 +1194,20 @@ export class WebGPUDisplay {
       return this.minMax;
     }
     if (!this.postFits()) return this.minMax;
+    if (!this.pipelines.minMaxFirst) {
+      // Made once it's built.
+      this.minMaxPending = true;
+      this.minMaxAgain = onResult ?? (() => {});
+      this.buildMinMax().then(
+        () => {
+          this.minMaxPending = false;
+          this.requestMinMaxAgain();
+        },
+        // E.g. if the device was lost.
+        () => (this.minMaxPending = false),
+      );
+      return this.minMax;
+    }
     const generation = this.minMaxGeneration;
     const backend = this.backend;
     const count = backend.nX * backend.nY;

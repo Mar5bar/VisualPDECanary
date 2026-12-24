@@ -29,7 +29,23 @@
   <link type="text/css" rel="stylesheet" href="/sim/css/main.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap" rel="stylesheet">
+  <!-- Applied once loaded (by way of media), as a stylesheet otherwise holds up every script after it. -->
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <script type="text/javascript">
+    // Find the GPU while the simulator's scripts load, if they're likely to use WebGPU (which
+    // createWebGPUDevice in backend_select.js decides, and uses this if so).
+    try {
+      const backend =
+        new URLSearchParams(window.location.search).get("backend") ??
+        localStorage.getItem("backend");
+      if (["webgpu", "auto"].includes(backend) && navigator.gpu) {
+        window.earlyGPUAdapter = navigator.gpu.requestAdapter({
+          powerPreference: "high-performance",
+        });
+        window.earlyGPUAdapter.catch(() => {});
+      }
+    } catch {}
+  </script>
   <script type="text/javascript">
     var badLink = false;
     var simURL = window.location.href;
@@ -217,7 +233,7 @@
   <script type="text/javascript">
     // Pages embedding a simulation often show it on its load event. WebGL has drawn by then, but
     // WebGPU is set up asynchronously, so hold the event back until the first frame, by way of an
-    // empty frame that's left loading until main.js calls releaseLoadEvent (or for 5s at most).
+    // empty frame that's left loading until main.js calls releaseLoadEvent (or for 2s at most).
     if (window.self !== window.top) {
       const holder = document.createElement("iframe");
       holder.style.display = "none";
@@ -228,7 +244,7 @@
         holder.remove();
       };
       holder.contentDocument?.open();
-      setTimeout(() => window.releaseLoadEvent?.(), 5000);
+      setTimeout(() => window.releaseLoadEvent?.(), 2000);
     }
   </script>
 

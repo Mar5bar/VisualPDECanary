@@ -4783,7 +4783,8 @@ async function VisualPDE(url) {
       // Wait for any pipelines that are still being built, including the scheme's if it's
       // just been changed.
       gpuBackend.setScheme(options.timesteppingScheme);
-      if (!gpuBackend.isReady()) return;
+      // Nor step a state that's about to be replaced.
+      if (!gpuBackend.isReady() || gpuClearPending) return;
       syncGpuParams();
     }
     // Ensure that any Dirichlet BCs are satisfied before timestepping (required due to brushes/init condition).
@@ -5651,7 +5652,6 @@ async function VisualPDE(url) {
       return;
     }
     gpuHasDrawn = true;
-    announceFirstFrame();
     gpuDisplay.draw({
       simValues,
       displayValues: {
@@ -5695,6 +5695,7 @@ async function VisualPDE(url) {
       meshes: gpuArrowMeshes(),
     });
     gpuBackend.flush();
+    announceFirstFrame();
     if (takeAScreenshot) {
       // The canvas must be read in the same task as it was drawn to.
       takeAScreenshot = false;
@@ -5711,7 +5712,8 @@ async function VisualPDE(url) {
    * the GPU, which WebGL reads synchronously.
    */
   function holdGpuFrame() {
-    if (gpuBackend.compiling > 0 && (gpuClearPending || !gpuHasDrawn)) return true;
+    if (!gpuBackend.canDrawFirstFrame() && (gpuClearPending || !gpuHasDrawn))
+      return true;
     // If the pipelines failed to build, there's nothing to wait for.
     if (gpuHasDrawn || gpuClearPending) return false;
     if (!gpuDisplay.pipelines.post || !gpuDisplay.pipelines.display) return false;
@@ -5742,10 +5744,12 @@ async function VisualPDE(url) {
       release();
       return;
     }
-    // WebGPU's frame reaches the screen with the next animation frame, which may not come
-    // while an embedding page is hiding this one.
-    requestAnimationFrame(() => requestAnimationFrame(release));
-    setTimeout(release, 200);
+    // WebGPU's frame reaches the screen with the next animation frame after the GPU has finished
+    // it, though that may not come while an embedding page is hiding this one.
+    gpuBackend.idle().then(() => {
+      requestAnimationFrame(release);
+      setTimeout(release, 50);
+    }, release);
   }
 
   // Downloads what's drawn on the canvas as a PNG.
@@ -8232,7 +8236,10 @@ async function VisualPDE(url) {
     // Only built while probing, as WebGL only compiles it when it's used (and it can refer to
     // names that aren't defined while it isn't, such as a default species name).
     if (options.probing) {
-      gpuDisplay?.setProbe({ ...gpuShaderParts(), body: gpuMainBody(shaderStr) });
+      gpuDisplay?.setProbe(
+        { ...gpuShaderParts(), body: gpuMainBody(shaderStr) },
+        options.probeType == "sample",
+      );
     }
   }
 

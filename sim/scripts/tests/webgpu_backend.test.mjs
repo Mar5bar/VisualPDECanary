@@ -269,3 +269,49 @@ test("undefinedName: finds the undefined name in each browser's WGSL compiler me
   assert.equal(undefinedName("unresolved call target 'foo'"), null);
   assert.equal(undefinedName("type mismatch"), null);
 });
+
+test("WebGPUBackend can draw the first frame before the timestepping and brush are built", async () => {
+  globalThis.GPUBufferUsage ??= new Proxy({}, { get: () => 1 });
+  globalThis.GPUTextureUsage ??= new Proxy({}, { get: () => 1 });
+  globalThis.GPUShaderStage ??= new Proxy({}, { get: () => 1 });
+  const { WebGPUBackend } = await import("../RD/webgpu/webgpu_backend.js");
+  const stub = () => ({ destroy() {}, createView() { return {}; } });
+  const device = new Proxy(
+    { queue: { writeBuffer() {}, writeTexture() {}, submit() {} }, limits: {} },
+    { get: (target, key) => (key in target ? target[key] : () => stub()) },
+  );
+  const backend = new WebGPUBackend(device);
+  backend.resize(4, 4, 1);
+  const started = [];
+  const finish = {};
+  const kernel = { formats: backend.formats };
+  const request = (kind, name = kind) =>
+    backend.requestBuild(kind, () => {
+      started.push(kind);
+      return new Promise((resolve) => {
+        finish[kind] = () => resolve(() => (backend.pipelines[name] = kernel));
+      });
+    });
+  const seen = [];
+  backend.onInstalled = () => seen.push([backend.canClear(), backend.isReady()]);
+  const tick = () => new Promise((resolve) => setTimeout(resolve));
+  request("draw");
+  request("simulation", "FE");
+  request("clear");
+  request("display");
+  await tick();
+  assert.deepEqual(started, ["simulation", "clear", "display"]);
+  finish.clear();
+  await tick();
+  assert.deepEqual(seen, []);
+  finish.display();
+  await tick();
+  assert.deepEqual(seen, [[true, false]]);
+  finish.simulation();
+  await tick();
+  // It can run without waiting for the brush.
+  assert.ok(backend.isReady() && !backend.pipelines.draw);
+  finish.draw();
+  await backend.whenReady();
+  assert.ok(backend.pipelines.draw);
+});
