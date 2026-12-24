@@ -249,6 +249,12 @@ async function VisualPDE(url) {
     // Whether the colour range is to be snapped to the next range found (see
     // setColourRangeSnap).
     gpuSnapPending = false,
+    // Whether WebGPU has drawn to the canvas yet, before which the loading image shows, and
+    // what's been read back that the first frame needs (see holdGpuFrame).
+    gpuHasDrawn = false,
+    gpuLineReady = false,
+    gpuArrowsReady = false,
+    gpuFirstFrameTimer = null,
     // The size, in pixels, at which WebGPU draws (see setDefaultRenderSize).
     gpuRenderSize = new THREE.Vector2(1, 1),
     // Every error raised since the test hooks last loaded something (see initTestHooks).
@@ -5635,6 +5641,12 @@ async function VisualPDE(url) {
     );
     const size = gpuRenderSize.clone();
     const background = scene.background ?? new THREE.Color(0, 0, 0);
+    if (holdGpuFrame()) {
+      gpuBackend.flush();
+      frameCount = (frameCount + 1) % options.guiUpdatePeriod;
+      return;
+    }
+    gpuHasDrawn = true;
     gpuDisplay.draw({
       simValues,
       displayValues: {
@@ -5684,6 +5696,33 @@ async function VisualPDE(url) {
       downloadScreenshot(canvas);
     }
     frameCount = (frameCount + 1) % options.guiUpdatePeriod;
+  }
+
+  /**
+   * Whether to leave the canvas as it is rather than draw an incomplete frame, which would be
+   * seen as a flash of the background colour. While a new simulation's pipelines are built,
+   * the canvas keeps the last frame drawn or, on loading the page, the loading image (which
+   * any drawing covers). The first frame also waits for what it needs to have read back from
+   * the GPU, which WebGL reads synchronously.
+   */
+  function holdGpuFrame() {
+    if (gpuBackend.compiling > 0 && (gpuClearPending || !gpuHasDrawn)) return true;
+    // If the pipelines failed to build, there's nothing to wait for.
+    if (gpuHasDrawn || gpuClearPending) return false;
+    if (!gpuDisplay.pipelines.post || !gpuDisplay.pipelines.display) return false;
+    if (
+      (!options.autoSetColourRange || gpuDisplay.minMaxCurrent) &&
+      (options.plotType != "line" || gpuLineReady) &&
+      (!options.vectorField || !arrowGroup || gpuArrowsReady)
+    )
+      return false;
+    // The readbacks draw once they arrive, but never wait long for them.
+    gpuFirstFrameTimer ??= setTimeout(() => {
+      if (gpuHasDrawn) return;
+      gpuHasDrawn = true;
+      renderIfNotRunning();
+    }, 500);
+    return true;
   }
 
   // Downloads what's drawn on the canvas as a PNG.
@@ -5799,6 +5838,7 @@ async function VisualPDE(url) {
   // Reads the post-processed values back for the vector field on WebGPU, then points the
   // arrows. As for line plots, the arrows lag the simulation by a frame or so.
   function gpuUpdateArrows() {
+    const cleared = !gpuClearPending;
     gpuArrowReadback.request(
       () => gpuDisplay.readPost(),
       (data, again) => {
@@ -5811,10 +5851,12 @@ async function VisualPDE(url) {
         const before = arrowsSnapshot();
         postBuffer = data;
         updateArrows();
+        gpuArrowsReady ||= cleared;
         // A paused simulation only draws on demand, so draw the arrows if they've changed
         // (with the values, or with options such as their scaling), but not otherwise,
         // which would just read the same values back again.
-        if (!isRunning && !sameValues(arrowsSnapshot(), before)) render();
+        if (!isRunning && (!gpuHasDrawn || !sameValues(arrowsSnapshot(), before)))
+          render();
         else if (again) gpuUpdateArrows();
       },
     );
@@ -5843,6 +5885,7 @@ async function VisualPDE(url) {
   // Reads the post-processed values back for a line plot on WebGPU, then updates the line
   // from them. Readback is asynchronous, so the line lags the simulation by a frame or so.
   function gpuUpdateLinePlot() {
+    const cleared = !gpuClearPending;
     gpuLineReadback.request(
       () => gpuDisplay.readPost(),
       (data, again) => {
@@ -5857,10 +5900,13 @@ async function VisualPDE(url) {
         buffer.set(data);
         bufferFilled = true;
         updateLinePlot();
+        // The line is placed using the colour range, so the first frame needs that first.
+        gpuLineReady ||=
+          cleared && (!options.autoSetColourRange || gpuDisplay.minMaxCurrent);
         // A paused simulation only draws on demand, so draw the line if it's changed (with
         // the values, or with options such as the colour range), but not otherwise, which
         // would just read the same values back again.
-        if (before && !sameValues(lineSnapshot(), before)) render();
+        if (before && (!gpuHasDrawn || !sameValues(lineSnapshot(), before))) render();
         else if (again) gpuUpdateLinePlot();
       },
     );
@@ -10603,8 +10649,10 @@ async function VisualPDE(url) {
         const wanted = options.autoSetColourRange || gpuSnapPending;
         gpuSnapPending = false;
         if (!wanted) return;
-        if (minMax[0] == cLims[0] && minMax[1] == cLims[1]) return;
-        applyColourRange(minMax);
+        const changed = minMax[0] != cLims[0] || minMax[1] != cLims[1];
+        // The first frame may be waiting for the range, even if it's as it was.
+        if (!changed && gpuHasDrawn) return;
+        if (changed) applyColourRange(minMax);
         renderIfNotRunning();
       });
     }
